@@ -1,0 +1,135 @@
+/* Ajustes — explanatory copy & feedback styles.
+   Scoped to settings-view.js, automations-section.js and
+   governor-settings-section.js. Uses only existing design tokens
+   from tokens.css; does not touch components.css (owned elsewhere). */
+
+/* -- Section intro / "como funciona" blurbs ------------------------- */
+
+.settings-intro {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  margin: 0 0 var(--space-4);
+}
+
+.settings-intro strong {
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+/* Small inline step chips used to spell out "trigger -> action" */
+.flow-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.flow-steps__step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-primary);
+  background: var(--color-bg-active);
+  border-radius: var(--radius-full);
+  padding: 4px var(--space-3);
+}
+
+.flow-steps__arrow {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-sm);
+}
+
+/* -- Trigger explanations (list under the dropdown) ------------------ */
+
+.trigger-legend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+
+.trigger-legend__item {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.45;
+}
+
+.trigger-legend__item strong {
+  color: var(--color-text-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* -- Empty state for Automações --------------------------------------- */
+
+.automations-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-4);
+  color: var(--color-text-secondary);
+}
+
+.automations-empty__icon {
+  width: 28px;
+  height: 28px;
+  color: var(--color-text-tertiary);
+  margin-bottom: var(--space-1);
+}
+
+.automations-empty__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.automations-empty__hint {
+  font-size: var(--text-xs);
+  max-width: 360px;
+  line-height: 1.5;
+}
+
+/* -- Governor section: reassurance line ------------------------------- */
+
+.governor-scope-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-accent-soft);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  line-height: 1.5;
+}
+
+.governor-scope-note svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--color-accent);
+}
+
+/* -- Save/feedback note tweaks ----------------------------------------- */
+
+.settings-row__hint--success {
+  color: var(--color-accent);
+}
+
+.settings-row__hint--error {
+  color: var(--color-danger);
+}

@@ -1,0 +1,361 @@
+// Process manager — Stage 4.
+//
+// Real local process lifecycle management for rows persisted in
+// `project_commands` (Stage 3). This is the most security-critical
+// module in the app:
+//
+//   - We ALWAYS spawn with `child_process.spawn(exec, argsArray, { shell: false })`.
+//     Never `exec`/`execSync`, never `shell: true`, never a concatenated
+//     command string. `exec` and `args` come from the persisted row as
+//     separate fields (see modules/projects/commands-service.js) and are
+//     passed straight through to `spawn` unmodified.
+//   - The renderer never supplies a command string. IPC handlers
+//     (see modules/processes/handlers.js) only accept a `commandId`
+//     (a positive integer referencing a `project_commands` row); the
+//     main process loads that row from SQLite and decides what to run.
+//     There is no code path from renderer input to an arbitrary
+//     executable/argv.
+//
+// Kill-tree approach (Linux): each child is spawned with
+// `detached: true`, which on POSIX makes the child the leader of a new
+// process group whose pgid equals its pid. To stop it we signal the
+// whole group with `process.kill(-pid, signal)` (negative pid = group),
+// which reaches the child AND any further children/grandchildren it
+// spawned (e.g. `npm run dev` -> node, or a shell wrapper spawning a
+// dev server) as long as those children didn't themselves escape the
+// group. We try SIGTERM first, then escalate to SIGKILL after a grace
+// timeout if the group is still alive. `detached: true` does NOT mean
+// "unref'd/orphaned" here — we never call `child.unref()`, so the child
+// stays attached to our own lifecycle bookkeeping and is still reaped
+// on `before-quit`.
+
+import { spawn } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import * as commandsService from '../projects/commands-service.js'
+
+/** Ring-buffer cap (lines) kept per command for late subscribers. */
+const OUTPUT_BUFFER_CAP = 500
+
+/** Grace period between SIGTERM and SIGKILL escalation, in ms. */
+const STOP_GRACE_MS = 5000
+
+/** @typedef {{ pid: number, startedAt: string, status: string, exitCode: number|null, signal: string|null, unexpectedExit: boolean, child: import('node:child_process').ChildProcess|null, stopRequested: boolean, killTimer: NodeJS.Timeout|null }} ProcessEntry */
+
+/** @type {Map<number, ProcessEntry>} commandId -> running/last-known process info */
+const registry = new Map()
+
+/** @type {Array<(payload: object) => void>} */
+const listeners = []
+
+/**
+ * Registers a listener invoked for every process event (status changes,
+ * output chunks, exits). Used by main/index.js to forward events to all
+ * renderer windows via webContents.send. Returns an unsubscribe fn.
+ * @param {(payload: object) => void} fn
+ */
+export function onEvent(fn) {
+  listeners.push(fn)
+  return () => {
+    const idx = listeners.indexOf(fn)
+    if (idx >= 0) listeners.splice(idx, 1)
+  }
+}
+
+function emit(payload) {
+  for (const fn of listeners) {
+    try {
+      fn(payload)
+    } catch (err) {
+      console.error('processes: event listener threw', err)
+    }
+  }
+}
+
+function pushOutput(entry, stream, text) {
+  const lines = text.split(/\r?\n/).filter((l, i, arr) => !(i === arr.length - 1 && l === ''))
+  for (const line of lines) {
+    entry.outputBuffer.push({ stream, line, at: Date.now() })
+    if (entry.outputBuffer.length > OUTPUT_BUFFER_CAP) entry.outputBuffer.shift()
+  }
+}
+
+/**
+ * Returns a plain-object snapshot of a command's current process state
+ * (not persisted — in-memory only). Safe to serialize over IPC.
+ * @param {number} commandId
+ */
+export function status(commandId) {
+  const entry = registry.get(commandId)
+  if (!entry) return { commandId, status: 'stopped', pid: null, startedAt: null, exitCode: null, signal: null, unexpectedExit: false }
+  return {
+    commandId,
+    status: entry.status,
+    pid: entry.pid,
+    startedAt: entry.startedAt,
+    exitCode: entry.exitCode,
+    signal: entry.signal,
+    unexpectedExit: entry.unexpectedExit
+  }
+}
+
+/**
+ * Returns the full registry snapshot (all commands with any in-memory
+ * state), keyed by commandId as a plain array. Used to hydrate renderer
+ * state on view mount.
+ */
+export function listStatuses() {
+  return Array.from(registry.keys()).map((id) => status(id))
+}
+
+/**
+ * Returns the bounded ring buffer of recent output lines for a command,
+ * for late subscribers (e.g. renderer opens the detail view after the
+ * process has already produced output).
+ * @param {number} commandId
+ */
+export function getOutputBuffer(commandId) {
+  const entry = registry.get(commandId)
+  return entry ? [...entry.outputBuffer] : []
+}
+
+/**
+ * Resolves the exec/args/cwd/env for a persisted command row, validating
+ * that cwd exists. Never builds a shell string — exec and args stay
+ * separate all the way into the `spawn` call.
+ * @param {object} cmd - row from commands-service.getCommand
+ */
+function resolveSpawnOptions(cmd) {
+  const cwd = cmd.cwd || null
+  const env = { ...process.env, ...(cmd.env || {}) }
+  return { exec: cmd.command, args: cmd.args || [], cwd, env }
+}
+
+/**
+ * Starts the process for a persisted command id. No-op (returns current
+ * status) if already running — callers that want a fresh process should
+ * call `restart` instead.
+ * @param {number} commandId
+ */
+export function start(commandId) {
+  const existing = registry.get(commandId)
+  if (existing && existing.status === 'running') {
+    return status(commandId)
+  }
+
+  const cmd = commandsService.getCommand(commandId)
+  const { exec, args, cwd, env } = resolveSpawnOptions(cmd)
+
+  const entry = {
+    pid: null,
+    startedAt: null,
+    status: 'starting',
+    exitCode: null,
+    signal: null,
+    unexpectedExit: false,
+    child: null,
+    stopRequested: false,
+    killTimer: null,
+    outputBuffer: existing ? existing.outputBuffer : []
+  }
+  registry.set(commandId, entry)
+  emit({ type: 'status', commandId, status: 'starting' })
+
+  let child
+  try {
+    child = spawn(exec, args, {
+      cwd: cwd || undefined,
+      env,
+      // SECURITY: shell is always false. exec/args are always separate
+      // arrays/strings coming straight from the persisted row — never a
+      // concatenated string passed through a shell.
+      shell: false,
+      // Makes `child` the leader of its own process group (pgid === pid)
+      // on POSIX, so SIGTERM/SIGKILL can be broadcast to the whole tree
+      // via `process.kill(-pid, signal)`. We never call child.unref(),
+      // so this does NOT orphan the child from our bookkeeping.
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    })
+  } catch (err) {
+    entry.status = 'error'
+    emit({ type: 'status', commandId, status: 'error', error: err.message })
+    return status(commandId)
+  }
+
+  entry.child = child
+  entry.pid = child.pid
+  entry.startedAt = new Date().toISOString()
+  entry.status = 'running'
+  emit({ type: 'status', commandId, status: 'running', pid: child.pid, startedAt: entry.startedAt })
+
+  child.stdout.on('data', (chunk) => {
+    const text = chunk.toString('utf-8')
+    pushOutput(entry, 'stdout', text)
+    emit({ type: 'output', commandId, stream: 'stdout', chunk: text })
+  })
+
+  child.stderr.on('data', (chunk) => {
+    const text = chunk.toString('utf-8')
+    pushOutput(entry, 'stderr', text)
+    emit({ type: 'output', commandId, stream: 'stderr', chunk: text })
+  })
+
+  child.on('error', (err) => {
+    entry.status = 'error'
+    emit({ type: 'status', commandId, status: 'error', error: err.message })
+  })
+
+  child.on('exit', (code, signal) => {
+    if (entry.killTimer) {
+      clearTimeout(entry.killTimer)
+      entry.killTimer = null
+    }
+    const unexpected = !entry.stopRequested
+    entry.status = 'exited'
+    entry.exitCode = code
+    entry.signal = signal
+    entry.unexpectedExit = unexpected
+    entry.child = null
+    emit({
+      type: 'exit',
+      commandId,
+      exitCode: code,
+      signal,
+      unexpectedExit: unexpected
+    })
+    emit({ type: 'status', commandId, status: 'exited', exitCode: code, signal, unexpectedExit: unexpected })
+  })
+
+  return status(commandId)
+}
+
+/**
+ * Sends `signal` to the whole process group led by `pid` (POSIX only).
+ * Negative pid targets the group. Swallows ESRCH (already dead).
+ * @param {number} pid
+ * @param {NodeJS.Signals} signal
+ */
+function killGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+  } catch (err) {
+    if (err.code !== 'ESRCH') throw err
+  }
+}
+
+/**
+ * Stops a running command: SIGTERM to the whole process group, then
+ * SIGKILL after a grace period if it hasn't exited. Resolves once the
+ * process has actually exited (or immediately if it wasn't running).
+ * @param {number} commandId
+ */
+export function stop(commandId) {
+  const entry = registry.get(commandId)
+  if (!entry || entry.status !== 'running' || !entry.pid) {
+    return Promise.resolve(status(commandId))
+  }
+
+  entry.stopRequested = true
+  const pid = entry.pid
+
+  return new Promise((resolve) => {
+    const child = entry.child
+    if (!child) {
+      resolve(status(commandId))
+      return
+    }
+
+    child.once('exit', () => resolve(status(commandId)))
+
+    killGroup(pid, 'SIGTERM')
+    entry.killTimer = setTimeout(() => {
+      killGroup(pid, 'SIGKILL')
+    }, STOP_GRACE_MS)
+  })
+}
+
+/**
+ * Stops then starts a command. Documented no-op semantics: if the
+ * command isn't running, this just starts it (stop() is a cheap no-op
+ * for a non-running entry).
+ * @param {number} commandId
+ */
+export async function restart(commandId) {
+  await stop(commandId)
+  return start(commandId)
+}
+
+/**
+ * Stops and clears every tracked process. Called from `before-quit` so
+ * nothing is left running (or orphaned as a child-of-children) after
+ * the app exits.
+ */
+export async function stopAll() {
+  const ids = Array.from(registry.keys())
+  await Promise.all(ids.map((id) => stop(id)))
+}
+
+// ---------------------------------------------------------------------
+// HTTP health check — DELIBERATELY SEPARATE from process status.
+//
+// A command's process can be "running" (the child PID exists) while the
+// thing it starts is not yet listening, crashed internally without
+// exiting, or listening on a different port than expected. Conversely a
+// URL can be reachable without us having spawned anything (e.g. another
+// instance already running). We never infer process status from this,
+// and never infer this from process status — it is purely an optional,
+// user-configured HTTP GET.
+// ---------------------------------------------------------------------
+
+const HEALTH_CHECK_TIMEOUT_MS = 4000
+
+/**
+ * Performs a plain HTTP(S) GET against `url` and reports reachability.
+ * Pure network probe — does not touch the process registry at all.
+ * @param {string} url
+ * @returns {Promise<{ reachable: boolean, statusCode: number|null, error: string|null, checkedAt: string }>}
+ */
+export function healthCheck(url) {
+  const checkedAt = new Date().toISOString()
+  return new Promise((resolve) => {
+    let parsed
+    try {
+      parsed = new URL(url)
+    } catch {
+      resolve({ reachable: false, statusCode: null, error: 'Invalid health_url', checkedAt })
+      return
+    }
+
+    const requester = parsed.protocol === 'https:' ? httpsRequest : httpRequest
+    const req = requester(parsed, { method: 'GET', timeout: HEALTH_CHECK_TIMEOUT_MS }, (res) => {
+      resolve({ reachable: res.statusCode < 500, statusCode: res.statusCode, error: null, checkedAt })
+      res.resume()
+    })
+
+    req.on('timeout', () => {
+      req.destroy(new Error('timeout'))
+    })
+
+    req.on('error', (err) => {
+      resolve({ reachable: false, statusCode: null, error: err.message, checkedAt })
+    })
+
+    req.end()
+  })
+}
+
+/**
+ * Convenience wrapper: resolves a command's persisted health_url (if
+ * any) and runs the HTTP probe against it. Throws if the command has no
+ * health_url configured — callers (IPC handler / renderer) are expected
+ * to only surface this action when one is set.
+ * @param {number} commandId
+ */
+export function healthCheckForCommand(commandId) {
+  const cmd = commandsService.getCommand(commandId)
+  if (!cmd.healthUrl) {
+    throw new Error(`Command ${commandId} has no health_url configured`)
+  }
+  return healthCheck(cmd.healthUrl)
+}

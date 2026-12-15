@@ -1,0 +1,353 @@
+/*
+  Monitor view — Stage 9 performance monitoring.
+  Deliberately minimal: a handful of summary cards + a few charts +
+  a compact process table. No dense "cockpit" layout.
+*/
+
+.monitor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.monitor__summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-4);
+}
+
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.metric-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.metric-card__label {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.metric-card__value {
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: var(--leading-tight);
+  letter-spacing: -0.01em;
+}
+
+.metric-card__value--unavailable {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+
+.metric-card__sub {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.metric-card__bar {
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-hover);
+  overflow: hidden;
+  margin-top: var(--space-1);
+}
+
+.metric-card__bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  transition: width var(--transition-base);
+}
+
+.metric-card__bar-fill--warn {
+  background: var(--color-danger);
+}
+
+.monitor__charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-4);
+}
+
+.metric-chart-card {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.metric-chart-card__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.metric-chart-card__canvas-host {
+  width: 100%;
+  height: 160px;
+}
+
+.metric-chart-card__canvas-host .uplot {
+  width: 100% !important;
+}
+
+.metric-chart-card__canvas-host .u-wrap {
+  width: 100% !important;
+}
+
+.monitor__processes {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.monitor__processes-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.process-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.process-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.process-table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.process-table tr:last-child td {
+  border-bottom: none;
+}
+
+.process-table__name {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.process-table__num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  width: 90px;
+}
+
+.monitor__unavailable-note {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+/*
+  Per-project Monitor tab (project-detail-view.js). Reuses
+  metric-chart-card/.card from above; this block only adds the bits
+  specific to this tab: peaks grid, daily report table, RAM settings
+  form, and the live RSS-vs-limit headroom bar.
+*/
+
+.project-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.project-monitor__charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: var(--space-4);
+}
+
+.project-monitor__peaks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-4);
+}
+
+.peak-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.peak-card__label {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.peak-card__value {
+  font-size: var(--text-xl);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.peak-card__value--unavailable {
+  color: var(--color-text-tertiary);
+  font-size: var(--text-md);
+  font-weight: 500;
+}
+
+.peak-card__meta {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.headroom-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.headroom-bar__row {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.headroom-bar__track {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-hover);
+  overflow: hidden;
+}
+
+.headroom-bar__fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  transition: width var(--transition-base);
+}
+
+.headroom-bar__fill--warn {
+  background: var(--color-danger);
+}
+
+.daily-report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.daily-report-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-text-tertiary);
+  font-size: var(--text-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.daily-report-table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+}
+
+.daily-report-table tr:last-child td {
+  border-bottom: none;
+}
+
+.daily-report-table td.num,
+.daily-report-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-report-table .exits-warn {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.project-ram-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.project-ram-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.project-ram-settings__row + .project-ram-settings__row {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.project-ram-settings__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 220px;
+}
+
+.priority-group {
+  display: inline-flex;
+  padding: 3px;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  gap: 2px;
+}
+
+.priority-group__option {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: default;
+}
+
+.priority-group__option:hover {
+  color: var(--color-text-primary);
+}
+
+.priority-group__option.is-selected {
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.project-monitor__save-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.project-monitor__save-note {
+  font-size: var(--text-xs);
+  color: var(--color-text-tertiary);
+}
+
+.project-monitor__save-note--ok {
+  color: var(--color-accent);
+}

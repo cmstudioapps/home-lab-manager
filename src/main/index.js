@@ -1,0 +1,275 @@
+import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { registerHandlers } from './ipc/router.js'
+import { buildHandlers, applyThemeToNativeTheme } from './ipc/handlers.js'
+import { getThemePreference } from './core/config.js'
+import { initDb } from './core/db.js'
+import { buildProjectsHandlers } from './modules/projects/handlers.js'
+import { buildProcessesHandlers } from './modules/processes/handlers.js'
+import * as processManager from './modules/processes/manager.js'
+import { buildTerminalHandlers } from './modules/terminal/handlers.js'
+import * as terminalManager from './modules/terminal/manager.js'
+import { buildLogsHandlers } from './modules/logs/handlers.js'
+import * as logsAppender from './modules/logs/appender.js'
+import * as commandsService from './modules/projects/commands-service.js'
+import { buildSqliteHandlers, closeAll as closeAllSqlite } from './modules/sqlite-explorer/handlers.js'
+import { buildJsonHandlers } from './modules/json-explorer/handlers.js'
+import { buildMetricsHandlers } from './modules/metrics/handlers.js'
+import * as metricsCollector from './modules/metrics/collector.js'
+import { buildActionsHandlers, stopAll as stopAllActions } from './modules/actions/handlers.js'
+import * as actionsRunner from './modules/actions/runner.js'
+import { buildAutomationsHandlers } from './modules/automations/handlers.js'
+import * as automationsScheduler from './modules/automations/scheduler.js'
+import { buildProjmonHandlers } from './modules/projmon/handlers.js'
+import * as projmonSampler from './modules/projmon/sampler.js'
+import * as projmonGovernor from './modules/projmon/governor.js'
+import * as projmonSettings from './modules/projmon/settings-service.js'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+const isDev = !app.isPackaged
+const RENDERER_DEV_SERVER_URL = process.env['ELECTRON_RENDERER_URL']
+
+/** @type {BrowserWindow | null} */
+let mainWindow = null
+
+async function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 880,
+    minHeight: 560,
+    show: false,
+    backgroundColor: '#00000000',
+    icon: path.join(__dirname, '../../build/icon.png'),
+    titleBarStyle: 'hiddenInset',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+
+  if (isDev && RENDERER_DEV_SERVER_URL) {
+    await mainWindow.loadURL(RENDERER_DEV_SERVER_URL)
+  } else {
+    await mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+/**
+ * Broadcasts the resolved light/dark mode to all renderers whenever
+ * Electron's nativeTheme changes (either because the OS theme changed,
+ * or because we set themeSource ourselves).
+ */
+function wireNativeThemeBroadcast() {
+  nativeTheme.on('updated', () => {
+    const resolved = nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('theme:changed', { resolved, mode: nativeTheme.themeSource })
+    }
+  })
+}
+
+/**
+ * Forwards every process-manager event (status changes, output chunks,
+ * exits) to all renderer windows on a single dedicated channel. The
+ * renderer never talks to child_process directly — this is the only
+ * path by which it learns about process state.
+ */
+function wireProcessEventsBroadcast() {
+  processManager.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('processes:event', payload)
+    }
+  })
+}
+
+/**
+ * Forwards every terminal PTY event (output data, exit) to all renderer
+ * windows. The renderer never talks to node-pty directly — this is the
+ * only path by which it learns about PTY output.
+ */
+function wireTerminalEventsBroadcast() {
+  terminalManager.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      const channel = payload.type === 'data' ? 'terminal:data' : 'terminal:exit'
+      win.webContents.send(channel, payload)
+    }
+  })
+}
+
+/**
+ * Wires the logs appender to the process manager's output events so
+ * every chunk a managed process produces is also durably written to
+ * its per-command log file on disk (see modules/logs/appender.js).
+ */
+/**
+ * Forwards each real system-metrics sample to all renderer windows. The
+ * collector only polls while at least one `metrics:start` is active.
+ */
+function wireMetricsBroadcast() {
+  metricsCollector.onEvent((sample) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('metrics:sample', sample)
+    }
+  })
+}
+
+/**
+ * Forwards every action-runner event (status changes, output chunks,
+ * exits) to all renderer windows on a single dedicated channel. Mirrors
+ * wireProcessEventsBroadcast — the renderer never talks to
+ * child_process directly for actions either.
+ */
+function wireActionsEventsBroadcast() {
+  actionsRunner.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('actions:event', payload)
+    }
+  })
+}
+
+function wireLogsAppender() {
+  logsAppender.wireToProcessManager(processManager, (commandId) => {
+    try {
+      return commandsService.getCommand(commandId).projectId
+    } catch {
+      return null
+    }
+  })
+}
+
+/**
+ * Forwards every automation fire event (fired/skipped/error) to all
+ * renderer windows on a dedicated `automations:event` channel, mirroring
+ * wireProcessEventsBroadcast/wireActionsEventsBroadcast.
+ */
+function wireAutomationsEventsBroadcast() {
+  automationsScheduler.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('automations:event', payload)
+    }
+  })
+}
+
+/**
+ * Forwards every per-project resource sample to all renderer windows.
+ * Mirrors wireMetricsBroadcast exactly, on a dedicated `projmon:sample`
+ * channel.
+ */
+function wireProjmonSampleBroadcast() {
+  projmonSampler.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('projmon:sample', payload)
+    }
+  })
+}
+
+/**
+ * Forwards every governor decision ('action'/'request') to all
+ * renderer windows on a dedicated `projmon:governor` channel.
+ */
+function wireProjmonGovernorBroadcast() {
+  projmonGovernor.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('projmon:governor', payload)
+    }
+  })
+}
+
+async function bootstrap() {
+  // Open + migrate the internal SQLite db before anything else touches
+  // settings or projects.
+  await initDb()
+
+  // Restore the persisted theme preference before any window is created
+  // so the very first paint already uses the right theme.
+  const savedTheme = await getThemePreference()
+  applyThemeToNativeTheme(savedTheme)
+
+  registerHandlers(buildHandlers())
+  registerHandlers(buildProjectsHandlers())
+  registerHandlers(buildProcessesHandlers())
+  registerHandlers(buildTerminalHandlers())
+  registerHandlers(buildLogsHandlers())
+  registerHandlers(buildSqliteHandlers())
+  registerHandlers(buildJsonHandlers())
+  registerHandlers(buildMetricsHandlers())
+  registerHandlers(buildActionsHandlers())
+  registerHandlers(buildAutomationsHandlers())
+  registerHandlers(buildProjmonHandlers())
+  wireNativeThemeBroadcast()
+  wireProcessEventsBroadcast()
+  wireTerminalEventsBroadcast()
+  wireMetricsBroadcast()
+  wireActionsEventsBroadcast()
+  wireAutomationsEventsBroadcast()
+  wireProjmonSampleBroadcast()
+  wireProjmonGovernorBroadcast()
+  wireLogsAppender()
+
+  await createMainWindow()
+
+  // Fire app-launch/boot automations and arm schedule timers only after
+  // the window exists and every handler/broadcast is wired, so the
+  // renderer can observe `automations:event` for anything that fires
+  // immediately on startup.
+  await automationsScheduler.init()
+
+  // Start the per-project resource sampler unconditionally (it's cheap
+  // when nothing is running — see sampler.js's lifecycle doc comment)
+  // and the governor on top of it; the governor itself stays inert
+  // unless governor.enabled is true in persisted settings.
+  projmonSampler.start()
+  const governorSettings = projmonSettings.getGovernorSettings()
+  projmonGovernor.applySettings(governorSettings, projmonSampler.getLatestByProject)
+  projmonGovernor.start(projmonSampler.getLatestByProject)
+}
+
+app.whenReady().then(bootstrap)
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createMainWindow()
+  }
+})
+
+// Defensive cleanup in case any module registers listeners that should
+// not linger across reloads in dev.
+app.on('before-quit', (event) => {
+  ipcMain.removeAllListeners()
+
+  // Make sure no spawned process (or its child tree), and no PTY
+  // session, survives the app quitting. stopAll() is async (SIGTERM,
+  // then a grace period, then SIGKILL) so we delay the actual quit
+  // until it settles; terminal sessions are killed synchronously right
+  // alongside it.
+  event.preventDefault()
+  terminalManager.killAll()
+  metricsCollector.stop()
+  automationsScheduler.stopAll()
+  projmonGovernor.stop()
+  projmonSampler.stop()
+  closeAllSqlite()
+  Promise.all([
+    processManager.stopAll().catch((err) => console.error('processes: stopAll on before-quit failed', err)),
+    stopAllActions().catch((err) => console.error('actions: stopAll on before-quit failed', err))
+  ]).finally(() => app.exit(0))
+})
