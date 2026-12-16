@@ -1,123 +1,152 @@
 # Home Lab Manager
 
-A desktop app (Electron + vanilla HTML/CSS/JS, ESM — no front-end
-framework) to run a personal homelab from one elegant, minimalist
-window: projects, processes, an integrated terminal, logs, custom
-actions, automations, SQLite/JSON explorers, system monitoring, and
-intelligent per-project RAM management.
+Aplicativo desktop (Electron + HTML/CSS/JS puro, ESM — sem framework de
+front-end) para gerenciar um home lab pessoal a partir de uma janela
+elegante e minimalista: projetos, processos, terminal integrado, logs,
+botões personalizados, automações, exploradores de SQLite/JSON,
+monitoramento do sistema e de URLs, e gestão inteligente de RAM por
+projeto.
 
-## Features
+## Funcionalidades
 
-- **Projects gallery** — add by drag-and-drop, folder picker, or manual
-  entry. Best-effort stack detection (Node/Python/Go/Rust/PHP/Ruby/
-  Docker). Original project files are never modified.
-- **`package.json` scripts** — detected and selectable as runnable
-  commands without touching the file. Manual commands (any stack) too.
-- **Process management** — start/stop/restart, exit codes, unexpected-exit
-  detection, concurrent processes, configurable cwd/env/args. Executable
-  and arguments are always kept separate (`spawn`, never a shell string).
-  Process state is kept distinct from HTTP health checks.
-- **Integrated terminal** — real PTY (node-pty + xterm.js), multiple
-  independent sessions, resizable, global or scoped to a project's folder.
-- **Logs** — per-command, stdout/stderr separated, search + filter,
-  incremental (bounded) reads from disk with size-capped rotation.
-- **Custom actions** — configurable buttons (name/icon/description/exec/
-  args/cwd/env/confirm/show-output), per project.
-- **Automations** — user-configurable triggers (on app launch, on boot,
-  scheduled interval/daily) → run a project command or action. "Open at
-  login" toggle in Settings.
-- **SQLite explorer** — open any `.db/.sqlite/.sqlite3`, browse tables/
-  views, paginated rows, search, run SQL, edit/insert/delete (parametrized,
-  identifiers whitelisted against the live schema), structure/indexes/FKs,
-  export JSON/CSV, hot backup. Reached from each project's data-file tree.
-- **JSON explorer** — tree + editor, format/minify, validation with
-  line/column, property search, save only on explicit action.
-- **Monitoring** — real system metrics (systeminformation): CPU, RAM,
-  swap, temperature, disk usage/IO, network, processes. Beautiful uPlot
-  charts, bounded in-memory retention. No simulated data — unavailable
-  probes are shown as such.
-- **Per-project monitoring** — real process-tree RSS/CPU via `/proc`,
-  all-time peaks, and daily reports (peak RAM/CPU, uptime, restarts,
-  unexpected exits).
-- **Intelligent RAM governance** — set a priority, a soft RAM limit, and
-  auto-manage per project. Under memory pressure (or when a project
-  exceeds its limit) the governor stops the lowest-priority app-managed
-  project — either automatically or after asking permission (your choice).
-  It **only ever stops projects running inside the app**; it never touches
-  any other OS process.
+- **Galeria de projetos** — adicione arrastando e soltando, pelo seletor
+  de pasta ou manualmente. Detecção de stack no melhor esforço
+  (Node/Python/Go/Rust/PHP/Ruby/Docker). Os arquivos originais do
+  projeto nunca são modificados.
+- **Scripts do `package.json`** — detectados e selecionáveis como
+  comandos executáveis sem tocar no arquivo. Comandos manuais (qualquer
+  stack) também, no formato simples: só o comando e onde executar.
+- **Gerenciamento de processos** — iniciar/parar/reiniciar, códigos de
+  saída, detecção de saída inesperada, processos simultâneos, cwd/env/
+  args configuráveis. Executável e argumentos sempre separados
+  (`spawn`, nunca uma string de shell). O estado do processo é mantido
+  separado das verificações de saúde HTTP.
+- **Terminal integrado** — PTY de verdade (node-pty + xterm.js),
+  várias sessões independentes, redimensionável, global ou restrito à
+  pasta de um projeto.
+- **Logs** — por comando, stdout/stderr separados, busca + filtro,
+  leitura incremental (limitada) do disco com rotação por tamanho.
+- **Botões personalizados** — botões configuráveis por projeto no
+  formato simples: só o comando e onde executar, com o texto do botão
+  opcional.
+- **Automações** — em linguagem simples: **Quando** (ao abrir o app, ao
+  ligar o computador, de tempos em tempos ou todo dia em um horário)
+  → **O que fazer** (executar um comando ou botão de um projeto, com a
+  opção de criar o comando na hora). Opção "abrir ao iniciar a sessão"
+  nos Ajustes.
+- **Explorador de SQLite** — abra qualquer `.db/.sqlite/.sqlite3`, navegue
+  por tabelas/views, linhas paginadas, busca, execute SQL,
+  edite/insira/exclua (parametrizado, identificadores validados contra
+  o schema real), estrutura/índices/FKs, exporte JSON/CSV, backup a
+  quente. Acessado pela árvore de arquivos de dados de cada projeto.
+- **Explorador de JSON** — árvore + editor, formatar/minificar,
+  validação com linha/coluna, busca de propriedades, salvar só em ação
+  explícita.
+- **Monitoramento** — métricas reais do sistema (systeminformation):
+  CPU, RAM, swap, temperatura, uso/IO de disco, rede, processos.
+  Gráficos bonitos em uPlot, retenção limitada em memória. Sem dados
+  simulados — sondas indisponíveis são mostradas como tal.
+- **Monitoramento de URL** — acompanhe qualquer URL http(s) em um
+  intervalo; alertas por notificação desktop + lista no app só quando
+  ela cai ou volta; roda enquanto o app estiver aberto.
+- **Monitoramento por projeto** — RSS/CPU reais da árvore de processos
+  via `/proc`, picos de todos os tempos e relatórios diários (pico de
+  RAM/CPU, uptime, reinícios, saídas inesperadas).
+- **Governança inteligente de RAM** — defina prioridade, um limite
+  suave de RAM e gerenciamento automático por projeto. Sob pressão de
+  memória (ou quando um projeto passa do limite), o governador para o
+  projeto gerenciado de menor prioridade — automaticamente ou pedindo
+  permissão (você escolhe). Ele **só para projetos rodando dentro do
+  app**; nunca toca em nenhum outro processo do sistema.
 
-## Requirements
+## Instalação (Debian/Ubuntu)
+
+Baixe o `.deb` da release mais recente e instale:
+
+```bash
+sudo apt install ./home-lab-manager_<version>_amd64.deb
+```
+
+Para buildar a partir do código, veja Requisitos/Como rodar abaixo.
+
+## Requisitos
 
 - Node.js 20+
 - npm 9+
-- Linux (primary target: Debian; packaging: `.deb` via electron-builder).
-  Native deps (`better-sqlite3`, `node-pty`) are rebuilt for Electron's
-  ABI automatically by the `postinstall` hook. On Debian you need
-  `build-essential` + `python3` for the native rebuild.
+- Linux (alvo principal: Debian; empacotamento: `.deb` via
+  electron-builder). As dependências nativas (`better-sqlite3`,
+  `node-pty`) são recompiladas para a ABI do Electron automaticamente
+  pelo hook `postinstall`. No Debian você precisa de
+  `build-essential` + `python3` para a recompilação nativa.
 
-## Running
+## Como rodar
 
 ```bash
 npm install
 
-npm run dev     # development (electron-vite, hot-reload renderer)
-npm run build   # production build to ./out (no display required)
-npm run start   # preview a production build
-npm run dist    # package a .deb to ./release
+npm run dev     # desenvolvimento (electron-vite, hot-reload do renderer)
+npm run build   # build de produção em ./out (sem precisar de display)
+npm run start   # preview de um build de produção
+npm run dist    # empacota um .deb em ./release
 ```
 
-> Electron needs a display server (X11/Wayland) to show a window.
-> `npm run build` never needs a display and should always succeed.
+> O Electron precisa de um servidor de display (X11/Wayland) para mostrar
+> a janela. `npm run build` nunca precisa de display e deve sempre
+> funcionar.
 
-## Architecture
+## Arquitetura
 
-Three Electron layers with strict isolation, one folder per domain:
+Três camadas do Electron com isolamento rigoroso, uma pasta por domínio:
 
 ```
 src/
-  main/                      Main process (Node, privileged)
-    index.js                 BrowserWindow, lifecycle, handler + broadcast wiring
+  main/                      Processo principal (Node, privilegiado)
+    index.js                 BrowserWindow, ciclo de vida, handlers + broadcasts
     core/
-      db.js                  Internal SQLite (better-sqlite3) + sequential migrations
-      config.js              Theme preference (stored in the settings table)
-      validate.js            IPC input validators
+      db.js                  SQLite interno (better-sqlite3) + migrações sequenciais
+      config.js              Preferência de tema (tabela de configurações)
+      validate.js            Validadores de entrada IPC
     ipc/
-      router.js              registerHandlers() — channel validation + {ok,data} envelope
+      router.js              registerHandlers() — validação de canal + envelope {ok,data}
       handlers.js            app:*, theme:*
-    modules/                 One service+handlers module per domain:
+    modules/                 Um módulo service+handlers por domínio:
       projects/  processes/  terminal/  logs/  actions/
       automations/  sqlite-explorer/  json-explorer/  metrics/  projmon/
+      url-monitor/
   preload/
-    index.js                 contextBridge → window.api (the ONLY renderer↔main bridge)
-  renderer/                  UI (vanilla JS/HTML/CSS, sandboxed, no Node)
-    app.js                   App shell + hash router (Projetos · Terminal · Monitor · Ajustes)
+    index.js                 contextBridge → window.api (a ÚNICA ponte renderer↔main)
+  renderer/                  UI (JS/HTML/CSS puro, sandboxed, sem Node)
+    app.js                   Shell do app + roteador por hash (Projetos · Terminal · Monitor · Ajustes)
     views/  components/  icons/  styles/
 ```
 
-Each renderer feature talks to main only through a named `window.api.<domain>.*`
-function. Every handler is registered through `registerHandlers`, validates
-its input in the main process, and returns the uniform `{ ok, data }` /
-`{ ok: false, error }` envelope. Project-specific tools (commands, actions,
-logs, databases, JSON, per-project monitor, terminal) live inside the
-project detail view; only general tools (Terminal, Monitor) and Settings
-are global.
+Cada funcionalidade do renderer fala com o main só por uma função
+`window.api.<domínio>.*` nomeada. Todo handler é registrado via
+`registerHandlers`, valida a entrada no processo principal e retorna o
+envelope uniforme `{ ok, data }` / `{ ok: false, error }`. As
+ferramentas específicas de projeto (comandos, botões, logs, bancos de
+dados, JSON, monitor por projeto, terminal) ficam dentro da tela de
+detalhe do projeto; só as ferramentas gerais (Terminal, Monitor) e os
+Ajustes são globais.
 
-### Security
+### Segurança
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
-  The preload is bundled as CommonJS (required by the sandboxed preload
-  loader).
-- The renderer never receives Node globals or raw `ipcRenderer` — only the
-  narrow, named `window.api` surface.
-- All command/action/process execution uses `spawn(exec, args, {shell:false})`
-  with executable and arguments separate. The renderer can only reference a
-  **persisted command/action id**; it can never pass a raw command string to
-  be executed (the interactive Terminal PTY is the one intentional,
-  isolated shell).
+  O preload é empacotado como CommonJS (exigência do carregador de
+  preload sandboxed).
+- O renderer nunca recebe globais do Node nem o `ipcRenderer` cru — só
+  a superfície estreita e nomeada `window.api`.
+- Toda execução de comando/botão/processo usa
+  `spawn(exec, args, {shell:false})`, com executável e argumentos
+  separados. O renderer só pode referenciar um **id de comando/botão
+  já persistido**; nunca pode passar uma string de comando crua para
+  ser executada (o PTY do Terminal interativo é o único shell
+  intencional e isolado).
 
-### Theming
+### Temas
 
-`nativeTheme.themeSource` in main drives the resolved light/dark mode.
-`api.theme.set('light'|'dark'|'system')` persists the choice and updates
-`nativeTheme`; main broadcasts `theme:changed`, and the renderer sets
-`data-theme` on `<body>` so `tokens.css` reacts live.
+O `nativeTheme.themeSource` no main controla o modo claro/escuro
+resolvido. `api.theme.set('light'|'dark'|'system')` persiste a escolha e
+atualiza o `nativeTheme`; o main faz broadcast de `theme:changed` e o
+renderer define `data-theme` no `<body>` para o `tokens.css` reagir na
+hora.
