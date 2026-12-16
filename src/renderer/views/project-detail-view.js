@@ -287,8 +287,8 @@ export function renderProjectDetailView({ project, onBack }) {
         <div class="detail-info-item">
           <div class="detail-info-item__label">Status</div>
           <div class="detail-info-item__value">
-            <span class="project-status project-status--${project.status}">
-              <span class="project-status__dot"></span>${STATUS_LABEL[project.status] ?? project.status}
+            <span class="project-status project-status--stopped" id="project-live-status">
+              <span class="project-status__dot"></span>Parado
             </span>
           </div>
         </div>
@@ -352,6 +352,7 @@ export function renderProjectDetailView({ project, onBack }) {
     // sets manually). "Em execução" here means at least one of this
     // project's commands has a running child process right now.
     const liveSummaryEl = infoCard.querySelector('#live-process-summary')
+    const statusPillEl = infoCard.querySelector("#project-live-status")
 
     async function refreshLiveSummary() {
       let commands = []
@@ -382,6 +383,11 @@ export function renderProjectDetailView({ project, onBack }) {
       }
 
       liveSummaryEl.innerHTML = `<span class="project-status project-status--${cls}"><span class="project-status__dot"></span>${label}</span>`
+      // Campo STATUS acompanha o mesmo estado ao vivo do resumo.
+      if (statusPillEl) {
+        statusPillEl.className = `project-status project-status--${cls}`
+        statusPillEl.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[cls] ?? cls}`
+      }
     }
 
     refreshLiveSummary()

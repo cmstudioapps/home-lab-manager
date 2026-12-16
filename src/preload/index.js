@@ -270,6 +270,13 @@ const api = {
       ipcRenderer.on('projmon:governor', listener)
       return () => ipcRenderer.removeListener('projmon:governor', listener)
     }
+  },
+  monitors: {
+    list: () => ipcRenderer.invoke("monitors:list"),
+    create: (input) => ipcRenderer.invoke("monitors:create", input),
+    setEnabled: (id, enabled) => ipcRenderer.invoke("monitors:setEnabled", { id, enabled }),
+    delete: (id) => ipcRenderer.invoke("monitors:delete", { id }),
+    checkNow: (id) => ipcRenderer.invoke("monitors:checkNow", { id })
   }
 }
 

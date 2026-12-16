@@ -226,6 +226,13 @@ const MIGRATIONS = [
       seedStmt.run('governor.mem_threshold_percent', '90')
       seedStmt.run('governor.poll_ms', '2000')
     }
+  },
+  {
+    name: "008_url_monitors",
+    up(db) {
+      db.exec("CREATE TABLE IF NOT EXISTS url_monitors (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL, interval_seconds INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, last_status TEXT, last_checked_at TEXT, last_http_status INTEGER, last_response_ms INTEGER, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+      db.exec("CREATE TABLE IF NOT EXISTS url_monitor_events (id INTEGER PRIMARY KEY AUTOINCREMENT, monitor_id INTEGER, status TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)");
+    }
   }
 ]
 

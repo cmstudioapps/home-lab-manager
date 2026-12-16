@@ -20,9 +20,11 @@ const STATUS_LABEL = {
  *   onDelete: (project) => void
  * }} options
  */
-export function createProjectCard({ project, onOpen, onOpenFolder, onEdit, onDelete }) {
+export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, onEdit, onDelete }) {
   const el = document.createElement('div')
   el.className = 'card card--interactive project-card'
+  el.dataset.projectId = String(project.id)
+  const status = liveStatus ?? project.status
 
   const top = document.createElement('div')
   top.className = 'project-card__top'
@@ -54,8 +56,8 @@ export function createProjectCard({ project, onOpen, onOpenFolder, onEdit, onDel
   meta.className = 'project-card__meta'
 
   const statusPill = document.createElement('span')
-  statusPill.className = `project-status project-status--${project.status}`
-  statusPill.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[project.status] ?? project.status}`
+  statusPill.className = `project-status project-status--${status}`
+  statusPill.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[status] ?? status}`
   meta.appendChild(statusPill)
 
   if (project.tech) {
@@ -112,4 +114,12 @@ export function createProjectCard({ project, onOpen, onOpenFolder, onEdit, onDel
   el.addEventListener('click', () => onOpen(project))
 
   return el
+}
+
+// Atualiza a pill de status de um card ja renderizado (status ao vivo).
+export function setProjectCardStatus(cardEl, status) {
+  const pill = cardEl.querySelector(".project-status")
+  if (!pill) return
+  pill.className = `project-status project-status--${status}`
+  pill.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[status] ?? status}`
 }

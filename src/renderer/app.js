@@ -110,7 +110,7 @@ function buildSidebar() {
 
   const footer = document.createElement('div')
   footer.className = 'sidebar__footer'
-  footer.innerHTML = `<span class="status-pill"><span class="status-pill__dot"></span>v0.1.0</span>`
+  footer.innerHTML = `<span class="status-pill"><span class="status-pill__dot"></span>v0.1.3</span>`
   sidebar.appendChild(footer)
 
   return sidebar

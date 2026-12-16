@@ -6,6 +6,7 @@
 */
 
 :root {
+  color-scheme: light;
   /* ---- Color: surfaces & text (light) ---- */
   --color-bg: #f5f5f7;
   --color-bg-elevated: #ffffff;
@@ -70,6 +71,7 @@
 
 /* Explicit dark theme (user chose "Dark") */
 [data-theme='dark'] {
+  color-scheme: dark;
   --color-bg: #1c1c1e;
   --color-bg-elevated: #242426;
   --color-bg-sidebar: #19191b;
@@ -97,6 +99,7 @@
 /* System path: only kicks in when data-theme="system" AND the OS prefers dark */
 @media (prefers-color-scheme: dark) {
   [data-theme='system'] {
+    color-scheme: dark;
     --color-bg: #1c1c1e;
     --color-bg-elevated: #242426;
     --color-bg-sidebar: #19191b;

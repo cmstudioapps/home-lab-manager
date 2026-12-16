@@ -358,6 +358,12 @@ export function createAutomationsSection() {
   }
 
   function buildTargetOptions(select, selectedType, selectedId) {
+    if (!select) {
+      return [
+        ...targets.commands.map((t) => ({ value: `command:${t.targetId}`, label: `${t.projectName} · ${t.label}` })),
+        ...targets.actions.map((t) => ({ value: `action:${t.targetId}`, label: t.projectName ? `${t.projectName} · ${t.label}` : `Global · ${t.label}` }))
+      ]
+    }
     select.replaceChildren()
 
     const commandGroup = document.createElement('optgroup')
@@ -395,224 +401,86 @@ export function createAutomationsSection() {
     }
   }
 
-  function renderForm({ mode, initial } = { mode: 'create', initial: {} }) {
-    const wrap = document.createElement('div')
-    wrap.className = 'card manual-command-form'
-    wrap.style.marginTop = 'var(--space-4)'
-    wrap.style.background = 'var(--color-bg)'
-
-    const heading = document.createElement('div')
-    heading.className = 'section-title'
-    heading.style.fontSize = 'var(--text-md)'
-    heading.style.marginBottom = 'var(--space-3)'
-    heading.textContent = mode === 'create' ? 'Adicionar automação' : `Editar "${initial.name}"`
-    wrap.appendChild(heading)
-
-    const fields = document.createElement('div')
-    fields.style.display = 'flex'
-    fields.style.flexDirection = 'column'
-    fields.style.gap = 'var(--space-4)'
-
-    const nameField = createField({ label: 'Nome' })
-    const nameInput = document.createElement('input')
-    nameInput.type = 'text'
-    nameInput.className = 'field__input'
-    nameInput.placeholder = 'Ex: Abrir servidor ao iniciar'
-    nameInput.value = initial.name ?? ''
-    nameField.appendChild(nameInput)
-    fields.appendChild(nameField)
-
-    const triggerField = createField({ label: 'Gatilho' })
-    const triggerSelect = document.createElement('select')
-    triggerSelect.className = 'field__select'
-    for (const [value, label] of Object.entries(TRIGGER_LABEL)) {
-      const opt = document.createElement('option')
-      opt.value = value
-      opt.textContent = label
-      triggerSelect.appendChild(opt)
-    }
-    triggerSelect.value = initial.triggerType ?? 'app-launch'
-    triggerField.appendChild(triggerSelect)
-
-    const triggerLegend = document.createElement('div')
-    triggerLegend.className = 'trigger-legend'
-    triggerLegend.innerHTML = `
-      <div class="trigger-legend__item"><strong>Ao iniciar o app</strong> dispara toda vez que você abre o app.</div>
-      <div class="trigger-legend__item"><strong>Ao ligar o computador</strong> dispara no boot — depende de "Abrir ao iniciar o sistema" estar ativado em Ajustes, senão não roda.</div>
-      <div class="trigger-legend__item"><strong>Agendado</strong> dispara em um intervalo (a cada N min) ou diariamente num horário fixo.</div>
-    `
-    triggerField.appendChild(triggerLegend)
-    fields.appendChild(triggerField)
-
-    // Boot dependency notice, shown live as soon as "boot" is selected.
-    const bootNotice = document.createElement('div')
-    bootNotice.className = 'notice'
-    bootNotice.style.display = 'none'
-    bootNotice.innerHTML = `
-      <span class="notice__icon">${icon('alertTriangle')}</span>
-      <div class="notice__body"><div class="notice__text">
-        Essa automação só dispara de fato no boot se "abrir ao iniciar o sistema" estiver ativado em Ajustes.
-      </div></div>
-    `
-    fields.appendChild(bootNotice)
-
-    // Schedule sub-fields, shown only when triggerType === 'schedule'.
-    const scheduleWrap = document.createElement('div')
-    scheduleWrap.style.display = 'none'
-    scheduleWrap.style.flexDirection = 'column'
-    scheduleWrap.style.gap = 'var(--space-3)'
-
-    const scheduleKindField = createField({ label: 'Tipo de agendamento' })
-    const scheduleKindSelect = document.createElement('select')
-    scheduleKindSelect.className = 'field__select'
-    scheduleKindSelect.innerHTML = `
-      <option value="interval">A cada N minutos</option>
-      <option value="daily">Diariamente num horário</option>
-    `
-    scheduleKindSelect.value = initial.scheduleKind ?? 'interval'
-    scheduleKindField.appendChild(scheduleKindSelect)
-    scheduleWrap.appendChild(scheduleKindField)
-
-    const intervalField = createField({ label: 'Intervalo (minutos)' })
-    const intervalInput = document.createElement('input')
-    intervalInput.type = 'number'
-    intervalInput.min = '1'
-    intervalInput.step = '1'
-    intervalInput.className = 'field__input'
-    intervalInput.placeholder = 'Ex: 30'
-    intervalInput.value = initial.intervalMinutes ?? ''
+  function renderForm({ mode, initial }) {
+    const editing = mode === "edit" ? initial : null
+    const wrap = document.createElement("div")
+    const form = document.createElement("form")
+    form.className = "actions-form"; form.noValidate = true
+    const whenField = createField({ label: "Quando", hint: "Quando isso deve rodar sozinho." })
+    const whenSelect = document.createElement("select"); whenSelect.className = "field__input"
+    for (const [value, label] of [["app-launch","Quando eu abrir o app"],["boot","Quando o computador ligar"],["interval","A cada X minutos"],["daily","Todo dia em um horário"]]) { const o=document.createElement("option"); o.value=value; o.textContent=label; whenSelect.appendChild(o) }
+    whenSelect.value = editing ? (editing.triggerType === "schedule" ? editing.scheduleKind : editing.triggerType) : "app-launch"
+    whenField.appendChild(whenSelect)
+    const bootNote = document.createElement("p"); bootNote.className = "text-muted"
+    bootNote.textContent = "Para rodar quando o computador ligar, o app precisa estar configurado para abrir junto com o sistema."
+    const intervalField = createField({ label: "A cada quantos minutos?" })
+    const intervalInput = document.createElement("input"); intervalInput.className="field__input"; intervalInput.type="number"; intervalInput.min="1"; intervalInput.value = editing && editing.intervalMinutes ? editing.intervalMinutes : 30
     intervalField.appendChild(intervalInput)
-    scheduleWrap.appendChild(intervalField)
-
-    const dailyField = createField({ label: 'Horário (HH:MM)' })
-    const dailyInput = document.createElement('input')
-    dailyInput.type = 'time'
-    dailyInput.className = 'field__input'
-    dailyInput.value = initial.dailyTime ?? ''
+    const dailyField = createField({ label: "Todo dia às" })
+    const dailyInput = document.createElement("input"); dailyInput.className="field__input"; dailyInput.type="time"; dailyInput.value = editing && editing.dailyTime ? editing.dailyTime : "08:00"
     dailyField.appendChild(dailyInput)
-    scheduleWrap.appendChild(dailyField)
-
-    fields.appendChild(scheduleWrap)
-
-    function updateVisibility() {
-      const trig = triggerSelect.value
-      bootNotice.style.display = trig === 'boot' && loginItemEnabled === false ? 'flex' : 'none'
-      scheduleWrap.style.display = trig === 'schedule' ? 'flex' : 'none'
-      if (trig === 'schedule') {
-        const kind = scheduleKindSelect.value
-        intervalField.style.display = kind === 'interval' ? 'flex' : 'none'
-        dailyField.style.display = kind === 'daily' ? 'flex' : 'none'
-      }
-    }
-    triggerSelect.addEventListener('change', updateVisibility)
-    scheduleKindSelect.addEventListener('change', updateVisibility)
-    updateVisibility()
-
-    const targetField = createField({
-      label: 'O que executar',
-      hint: 'A ação da automação: um comando ou uma ação já cadastrados em um projeto. Crie um na aba do projeto antes, se a lista estiver vazia.'
-    })
-    const targetSelect = document.createElement('select')
-    targetSelect.className = 'field__select'
-    buildTargetOptions(targetSelect, initial.targetType ?? 'command', initial.targetId ?? 0)
-    targetField.appendChild(targetSelect)
-    fields.appendChild(targetField)
-
-    const errorEl = document.createElement('div')
-    errorEl.className = 'field__error'
-    errorEl.style.display = 'none'
-    fields.appendChild(errorEl)
-
-    const footer = document.createElement('div')
-    footer.className = 'modal-footer'
-    footer.style.paddingTop = '0'
-
-    if (mode === 'edit') {
-      const cancelBtn = createButton({ label: 'Cancelar', variant: 'ghost' })
-      cancelBtn.addEventListener('click', () => wrap.remove())
-      footer.appendChild(cancelBtn)
-    }
-
-    const submitBtn = createButton({
-      label: mode === 'create' ? 'Adicionar automação' : 'Salvar alterações',
-      variant: 'primary'
-    })
-    footer.appendChild(submitBtn)
-    fields.appendChild(footer)
-
-    wrap.appendChild(fields)
-
-    submitBtn.addEventListener('click', async () => {
-      errorEl.style.display = 'none'
-
-      const name = nameInput.value.trim()
-      const triggerType = triggerSelect.value
-      const targetValue = targetSelect.value
-
-      if (!name) {
-        errorEl.textContent = 'Informe um nome para a automação.'
-        errorEl.style.display = 'block'
-        return
-      }
-      if (!targetValue) {
-        errorEl.textContent = 'Cadastre um comando ou uma ação antes de criar uma automação.'
-        errorEl.style.display = 'block'
-        return
-      }
-
-      const [targetType, targetIdStr] = targetValue.split(':')
-      const targetId = Number(targetIdStr)
-
-      const payload = { name, triggerType, targetType, targetId }
-
-      if (triggerType === 'schedule') {
-        const scheduleKind = scheduleKindSelect.value
-        payload.scheduleKind = scheduleKind
-        if (scheduleKind === 'interval') {
-          const minutes = Number(intervalInput.value)
-          if (!Number.isInteger(minutes) || minutes <= 0) {
-            errorEl.textContent = 'Informe um intervalo em minutos (número inteiro positivo).'
-            errorEl.style.display = 'block'
-            return
-          }
-          payload.intervalMinutes = minutes
-        } else {
-          if (!dailyInput.value) {
-            errorEl.textContent = 'Informe um horário diário.'
-            errorEl.style.display = 'block'
-            return
-          }
-          payload.dailyTime = dailyInput.value
-        }
-      }
-
-      submitBtn.disabled = true
+    function syncWhen() { bootNote.hidden = whenSelect.value !== "boot"; intervalField.hidden = whenSelect.value !== "interval"; dailyField.hidden = whenSelect.value !== "daily" }
+    whenSelect.addEventListener("change", syncWhen)
+    const whatField = createField({ label: "O que fazer" })
+    const targetSelect = document.createElement("select"); targetSelect.className = "field__input"
+    const ph = document.createElement("option"); ph.value=""; ph.textContent="Escolha um comando ou botão…"; targetSelect.appendChild(ph)
+    for (const opt of buildTargetOptions()) { const o=document.createElement("option"); o.value=opt.value; o.textContent=opt.label; targetSelect.appendChild(o) }
+    const newOpt = document.createElement("option"); newOpt.value="__new_command__"; newOpt.textContent="+ Novo comando…"; targetSelect.appendChild(newOpt)
+    if (editing) targetSelect.value = editing.targetType + ":" + editing.targetId
+    whatField.appendChild(targetSelect)
+    const newBox = document.createElement("div"); newBox.hidden = true
+    const projectField = createField({ label: "Projeto do novo comando" })
+    const projectSelect = document.createElement("select"); projectSelect.className="field__input"; projectField.appendChild(projectSelect)
+    const cmdField = createField({ label: "Comando", hint: "Um comando direto, ex.: npm start" })
+    const cmdInput = document.createElement("input"); cmdInput.className="field__input field__input--mono"; cmdInput.placeholder="npm start"; cmdField.appendChild(cmdInput)
+    const cwdField = createField({ label: "Onde executar" })
+    const cwdInput = document.createElement("input"); cwdInput.className="field__input field__input--mono"; cwdField.appendChild(cwdInput)
+    newBox.append(projectField, cmdField, cwdField)
+    let projects = []
+    window.api.projects.list().then((list)=>{ projects=Array.isArray(list)?list:[]; for (const pr of projects){ const o=document.createElement("option"); o.value=pr.id; o.textContent=pr.name; projectSelect.appendChild(o)} if (projects[0]){ cwdInput.value=projects[0].directory||""; cwdInput.placeholder=cwdInput.value } }).catch(()=>{})
+    projectSelect.addEventListener("change",()=>{ const pr=projects.find((x)=>String(x.id)===projectSelect.value); if (pr) cwdInput.value=pr.directory||"" })
+    targetSelect.addEventListener("change",()=>{ newBox.hidden = targetSelect.value !== "__new_command__" })
+    const error = document.createElement("p"); error.className="form-error"; error.hidden=true
+  const showError = (message) => { error.textContent = message; error.hidden = false }
+    const row = document.createElement("div"); row.className="actions-form__actions"
+    const submit = createButton({ label: editing ? "Salvar automação" : "Criar automação", variant:"primary", type:"submit" })
+    const cancel = createButton({ label:"Cancelar", variant:"ghost" })
+    cancel.addEventListener("click",()=>{ formHost.replaceChildren(renderForm({ mode:"create", initial:null })) })
+    row.append(submit, cancel)
+    form.append(whenField, bootNote, intervalField, dailyField, whatField, newBox, error, row)
+    syncWhen()
+    form.addEventListener("submit", async (event)=>{
+      event.preventDefault()
+      const when = whenSelect.value
+      if (when==="interval" && (!Number(intervalInput.value) || Number(intervalInput.value)<1)) { error.textContent="Informe um intervalo válido em minutos (pelo menos 1)."; error.hidden=false; return }
+      if (when==="daily" && !/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(dailyInput.value)) { error.textContent="Informe um horário válido, ex.: 08:00."; error.hidden=false; return }
+      if (!targetSelect.value) { error.textContent="Escolha o que fazer: um comando, um botão ou + Novo comando…"; error.hidden=false; return }
+      error.hidden=true; submit.disabled=true
       try {
-        if (mode === 'create') {
-          await window.api.automations.create(payload)
-          nameInput.value = ''
-          triggerSelect.value = 'app-launch'
-          intervalInput.value = ''
-          dailyInput.value = ''
-          updateVisibility()
-          showToast({ title: 'Automação criada', text: name, variant: 'info' })
-        } else {
-          await window.api.automations.update(initial.id, payload)
-          wrap.remove()
-          showToast({ title: 'Automação atualizada', text: name, variant: 'info' })
-        }
-        await refresh()
+        let targetType; let targetId; let targetLabel = targetSelect.selectedOptions[0] ? targetSelect.selectedOptions[0].textContent : ""
+        if (targetSelect.value==="__new_command__") {
+          const commandLine=cmdInput.value.trim(); const cwd=cwdInput.value.trim()
+          if (!commandLine) throw new Error("Informe o comando, ex.: npm start")
+          if (!cwd) throw new Error("Informe onde executar: a pasta em que o comando roda.")
+          if (!projectSelect.value) throw new Error("Cadastre um projeto antes de criar um comando novo aqui.")
+          await window.api.commands.addManual(Number(projectSelect.value), { commandLine, cwd })
+          const cmds = await window.api.commands.list(Number(projectSelect.value))
+          const created = (Array.isArray(cmds)?cmds:[]).filter((c)=>c.label===commandLine).pop()
+          if (!created) throw new Error("Comando criado, mas não consegui selecioná-lo. Recarregue e escolha na lista.")
+          targetType="command"; targetId=created.id; targetLabel=commandLine
+        } else { const parts=targetSelect.value.split(":"); targetType=parts[0]; targetId=Number(parts[1]) }
+        const whenLabel = when==="app-launch" ? "quando abrir o app" : when==="boot" ? "quando o computador ligar" : when==="interval" ? "a cada "+intervalInput.value+" min" : "todo dia às "+dailyInput.value
+        const derived = targetLabel.replace(/^(Comando|Botão): /,"") + " — " + whenLabel
+        const payload = { name: editing && editing.name && !editing.name.includes(" — ") ? editing.name : derived, triggerType: when==="interval"||when==="daily" ? "schedule" : when, scheduleKind: when==="interval"||when==="daily" ? when : null, intervalMinutes: when==="interval" ? Number(intervalInput.value) : null, dailyTime: when==="daily" ? dailyInput.value : null, targetType, targetId }
+        if (editing) await window.api.automations.update(editing.id, payload); else await window.api.automations.create(payload)
+      showToast({ title: "Automação criada", text: payload.name })
+        await refresh(); formHost.replaceChildren(renderForm({ mode:"create", initial:null }))
       } catch (err) {
-        console.error('automations:create/update failed', err)
-        errorEl.textContent = err?.message || 'Falha ao salvar a automação.'
-        errorEl.style.display = 'block'
-        showToast({ title: 'Falha ao salvar automação', text: err?.message, variant: 'warn' })
-      } finally {
-        submitBtn.disabled = false
-      }
+        const raw = String(err?.message ?? err).replace(/^Error invoking remote method [^:]+: Error: /, "")
+        showError(raw.includes("is not a function") ? "Não foi possível salvar: função interna indisponível nesta versão do app. Atualize o app e tente de novo." : raw)
+      } finally { submit.disabled=false }
     })
-
-    return wrap
+    wrap.appendChild(form); return wrap
   }
 
   formHost.appendChild(renderForm({ mode: 'create', initial: {} }))

@@ -22,6 +22,8 @@ import * as actionsRunner from './modules/actions/runner.js'
 import { buildAutomationsHandlers } from './modules/automations/handlers.js'
 import * as automationsScheduler from './modules/automations/scheduler.js'
 import { buildProjmonHandlers } from './modules/projmon/handlers.js'
+import { buildUrlMonitorHandlers } from './modules/url-monitor/handlers.js'
+import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
 import * as projmonGovernor from './modules/projmon/governor.js'
 import * as projmonSettings from './modules/projmon/settings-service.js'
@@ -42,19 +44,21 @@ async function createMainWindow() {
     minHeight: 560,
     show: false,
     backgroundColor: '#00000000',
-    icon: path.join(__dirname, '../../build/icon.png'),
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../build/icon.png'),
     titleBarStyle: 'hiddenInset',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
-    }
+    },
+    autoHideMenuBar: true,
   })
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
   })
+  mainWindow.setMenuBarVisibility(false)
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -209,6 +213,8 @@ async function bootstrap() {
   registerHandlers(buildActionsHandlers())
   registerHandlers(buildAutomationsHandlers())
   registerHandlers(buildProjmonHandlers())
+  registerHandlers(buildUrlMonitorHandlers())
+  startUrlMonitors()
   wireNativeThemeBroadcast()
   wireProcessEventsBroadcast()
   wireTerminalEventsBroadcast()

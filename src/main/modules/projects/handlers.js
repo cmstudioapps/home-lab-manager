@@ -2,6 +2,8 @@
 // ipc/router.js#registerHandlers from main/index.js, following the same
 // envelope + validation conventions as ipc/handlers.js.
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { dialog, shell, BrowserWindow } from 'electron'
 import {
   assertString,
@@ -50,7 +52,41 @@ function normalizeProjectInput(input, { requireName = false, requireDirectory = 
  * @param {unknown} input
  * @param {{ requireLabel?: boolean, requireCommand?: boolean }} opts
  */
+
+export function parseCommandLine(commandLine) {
+  const tokens=[]; let current=""; let quote=null; let started=false;
+  for (let i=0;i<commandLine.length;i+=1) {
+    const ch=commandLine[i];
+    if (quote) {
+      if (ch===quote) { quote=null; continue; }
+      if (ch===String.fromCharCode(92) && quote===String.fromCharCode(34) && i+1<commandLine.length) { current+=commandLine[i+1]; i+=1; continue; }
+      current+=ch; continue;
+    }
+    if (ch===String.fromCharCode(39)||ch===String.fromCharCode(34)) { quote=ch; started=true; continue; }
+    if (ch===String.fromCharCode(92) && i+1<commandLine.length) { current+=commandLine[i+1]; started=true; i+=1; continue; }
+    if (/\s/.test(ch)) { if (started||current) { tokens.push(current); current=""; started=false; } continue; }
+    if ("|&;<>`".includes(ch)||(ch==="$"&&commandLine[i+1]==="(")) throw new Error("Operadores de shell (|, &&, ;, >, <) nao sao suportados. Informe um unico comando, ex.: npm start");
+    current+=ch; started=true;
+  }
+  if (quote) throw new Error("Aspas nao fechadas no comando. Confira e tente de novo.");
+  if (started||current) tokens.push(current);
+  if (!tokens.length||!tokens[0]) throw new Error("Informe o comando, ex.: npm start");
+  return { command: tokens[0], args: tokens.slice(1) };
+}
+
 function normalizeManualCommandInput(input, { requireLabel = false, requireCommand = false } = {}) {
+  if (typeof input.commandLine === "string") {
+    const commandLine=input.commandLine.trim();
+    if (!commandLine) throw new Error("Informe o comando, ex.: npm start");
+    if (commandLine.length>2000) throw new Error("Comando muito longo (max. 2000 caracteres).");
+    const parsed=parseCommandLine(commandLine);
+    const cwdRaw=typeof input.cwd==="string"?input.cwd.trim():"";
+    if (!cwdRaw) throw new Error("Informe onde executar: a pasta em que o comando roda.");
+    const cwd=path.resolve(cwdRaw);
+    let stat=null; try { stat=fs.statSync(cwd); } catch { stat=null; }
+    if (!stat||!stat.isDirectory()) throw new Error("A pasta em Onde executar nao existe: "+cwd);
+    return { label: commandLine.slice(0,200), command: parsed.command, args: parsed.args, cwd, env: input.env, healthUrl: input.healthUrl };
+  }
   assertPlainObject(input, 'command')
   const out = {}
 

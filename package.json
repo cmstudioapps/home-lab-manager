@@ -1,6 +1,6 @@
 {
   "name": "home-lab-manager",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "Desktop Home Lab Manager — Electron app to manage homelab projects, processes, terminals, databases and monitoring.",
   "type": "module",
   "main": "out/main/index.js",
@@ -41,7 +41,13 @@
       "category": "Utility",
       "icon": "build/icon.png",
       "maintainer": "Caio <scaio5428@gmail.com>"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
+    ]
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

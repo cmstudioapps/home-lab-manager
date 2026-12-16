@@ -152,6 +152,12 @@ function createIconPicker(initialIcon) {
  *   project's directory) — purely a UX hint, never enforced.
  * @returns {HTMLElement}
  */
+
+function formatActionCommand(a) {
+  const parts=[a.command||"", ...(Array.isArray(a.args)?a.args:[])];
+  return parts.filter(Boolean).map((part)=>/\s/.test(part)?String.fromCharCode(34)+String(part).replace(/"/g,String.fromCharCode(92)+String.fromCharCode(34))+String.fromCharCode(34):part).join(" ");
+}
+
 export function createActionsSection({ projectId, scopeLabel, emptyHint, formTitle, defaultCwd = null }) {
   if (unsubscribePrevious) {
     unsubscribePrevious()
@@ -494,234 +500,51 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     formHost.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }
 
-  function renderForm({ mode, initial } = { mode: 'create', initial: {} }) {
-    const wrap = document.createElement('div')
-    wrap.className = 'card manual-command-form'
-    wrap.style.marginTop = 'var(--space-4)'
-    wrap.style.background = 'var(--color-bg)'
-
-    const heading = document.createElement('div')
-    heading.className = 'section-title'
-    heading.style.fontSize = 'var(--text-md)'
-    heading.style.marginBottom = 'var(--space-3)'
-    heading.textContent = mode === 'create' ? formTitle : `Editar "${initial.name}"`
-    wrap.appendChild(heading)
-
-    const fields = document.createElement('div')
-    fields.style.display = 'flex'
-    fields.style.flexDirection = 'column'
-    fields.style.gap = 'var(--space-4)'
-
-    const iconField = createField({ label: 'Ícone' })
-    const iconPicker = createIconPicker(initial.icon)
-    iconField.appendChild(iconPicker.element)
-    fields.appendChild(iconField)
-
-    const nameField = createField({ label: 'Nome' })
-    const nameInput = document.createElement('input')
-    nameInput.type = 'text'
-    nameInput.className = 'field__input'
-    nameInput.placeholder = 'Ex: Backup do banco'
-    nameInput.value = initial.name ?? ''
-    nameField.appendChild(nameInput)
-    fields.appendChild(nameField)
-
-    const descField = createField({ label: 'Descrição (opcional)' })
-    const descInput = document.createElement('input')
-    descInput.type = 'text'
-    descInput.className = 'field__input'
-    descInput.placeholder = 'Ex: Copia o banco de dados para /backups'
-    descInput.value = initial.description ?? ''
-    descField.appendChild(descInput)
-    fields.appendChild(descField)
-
-    const execRow = document.createElement('div')
-    execRow.className = 'field-row'
-    const execField = createField({ label: 'Executável', hint: 'Só o binário/comando, sem argumentos' })
-    const execInput = document.createElement('input')
-    execInput.type = 'text'
-    execInput.className = 'field__input'
-    execInput.placeholder = 'Ex: npm, python3, ./backup.sh'
-    execInput.value = initial.command ?? ''
-    execField.appendChild(execInput)
-    execRow.appendChild(execField)
-    fields.appendChild(execRow)
-
-    const argsField = createField({ label: 'Argumentos', hint: 'Um argumento por linha — mantidos separados do executável' })
-    const argsEditor = createListEditor({ columns: [{ placeholder: 'Ex: run, build, --flag' }], addLabel: 'Adicionar argumento' })
-    for (const arg of initial.args ?? []) argsEditor.addRow([arg])
-    if (!initial.args || initial.args.length === 0) argsEditor.addRow()
-    argsField.appendChild(argsEditor.element)
-    fields.appendChild(argsField)
-
-    const cwdField = createField({
-      label: 'Diretório de trabalho (opcional)',
-      hint: defaultCwd ? `Padrão: diretório do projeto` : 'Padrão: diretório do usuário'
-    })
-    const cwdInput = document.createElement('input')
-    cwdInput.type = 'text'
-    cwdInput.className = 'field__input'
-    cwdInput.placeholder = defaultCwd || '~'
-    cwdInput.value = initial.cwd && initial.cwd !== defaultCwd ? initial.cwd : ''
+  function renderForm({ mode, initial }) {
+    const editing = mode === "edit" ? initial : null
+    const wrap = document.createElement("div")
+    const form = document.createElement("form")
+    form.className = "actions-form"; form.noValidate = true
+    const commandField = createField({ label: "Comando", hint: "Um comando direto, ex.: npm run build" })
+    const commandInput = document.createElement("input")
+    commandInput.className = "field__input field__input--mono"; commandInput.placeholder = "npm run build"
+    commandInput.value = editing ? formatActionCommand(editing) : ""
+    commandField.appendChild(commandInput)
+    const cwdField = createField({ label: "Onde executar", hint: "Pasta em que o comando roda." })
+    const cwdInput = document.createElement("input")
+    cwdInput.className = "field__input field__input--mono"; cwdInput.placeholder = defaultCwd || "/home/caio/Documentos/meu-projeto"
+    cwdInput.value = (editing && editing.cwd) || defaultCwd || ""
     cwdField.appendChild(cwdInput)
-    fields.appendChild(cwdField)
-
-    const envField = createField({ label: 'Variáveis de ambiente (opcional)' })
-    const envEditor = createListEditor({
-      columns: [{ placeholder: 'CHAVE' }, { placeholder: 'valor' }],
-      addLabel: 'Adicionar variável'
-    })
-    for (const [key, value] of Object.entries(initial.env ?? {})) envEditor.addRow([key, value])
-    envField.appendChild(envEditor.element)
-    fields.appendChild(envField)
-
-    const togglesRow = document.createElement('div')
-    togglesRow.style.display = 'flex'
-    togglesRow.style.gap = 'var(--space-5)'
-
-    const confirmToggleWrap = document.createElement('label')
-    confirmToggleWrap.className = 'switch'
-    confirmToggleWrap.style.display = 'inline-flex'
-    confirmToggleWrap.style.alignItems = 'center'
-    confirmToggleWrap.style.gap = 'var(--space-2)'
-    const confirmInput = document.createElement('input')
-    confirmInput.type = 'checkbox'
-    confirmInput.checked = Boolean(initial.confirm)
-    confirmToggleWrap.appendChild(confirmInput)
-    const confirmSlider = document.createElement('span')
-    confirmSlider.className = 'switch__slider'
-    confirmToggleWrap.appendChild(confirmSlider)
-    const confirmLabelText = document.createElement('span')
-    confirmLabelText.className = 'field__label'
-    confirmLabelText.textContent = 'Pedir confirmação antes de executar'
-    confirmToggleWrap.appendChild(confirmLabelText)
-    togglesRow.appendChild(confirmToggleWrap)
-
-    const outputToggleWrap = document.createElement('label')
-    outputToggleWrap.className = 'switch'
-    outputToggleWrap.style.display = 'inline-flex'
-    outputToggleWrap.style.alignItems = 'center'
-    outputToggleWrap.style.gap = 'var(--space-2)'
-    const outputInput = document.createElement('input')
-    outputInput.type = 'checkbox'
-    outputInput.checked = initial.showOutput !== false
-    outputToggleWrap.appendChild(outputInput)
-    const outputSlider = document.createElement('span')
-    outputSlider.className = 'switch__slider'
-    outputToggleWrap.appendChild(outputSlider)
-    const outputLabelText = document.createElement('span')
-    outputLabelText.className = 'field__label'
-    outputLabelText.textContent = 'Mostrar painel de saída'
-    outputToggleWrap.appendChild(outputLabelText)
-    togglesRow.appendChild(outputToggleWrap)
-
-    fields.appendChild(togglesRow)
-
-    const errorEl = document.createElement('div')
-    errorEl.className = 'field__error'
-    errorEl.style.display = 'none'
-    fields.appendChild(errorEl)
-
-    const footer = document.createElement('div')
-    footer.className = 'modal-footer'
-    footer.style.paddingTop = '0'
-
-    if (mode === 'edit') {
-      const cancelBtn = createButton({ label: 'Cancelar', variant: 'ghost' })
-      cancelBtn.addEventListener('click', () => wrap.remove())
-      footer.appendChild(cancelBtn)
-    }
-
-    const submitBtn = createButton({
-      label: mode === 'create' ? 'Adicionar ação' : 'Salvar alterações',
-      variant: 'primary'
-    })
-    footer.appendChild(submitBtn)
-    fields.appendChild(footer)
-
-    wrap.appendChild(fields)
-
-    submitBtn.addEventListener('click', async () => {
-      errorEl.style.display = 'none'
-
-      const name = nameInput.value.trim()
-      const description = descInput.value.trim() || null
-      const command = execInput.value.trim()
-      const args = argsEditor.getValues().map((row) => row[0])
-      const cwd = cwdInput.value.trim() || null
-      const envRows = envEditor.getValues()
-      const env = {}
-      for (const [key, value] of envRows) {
-        if (!key) continue
-        env[key] = value ?? ''
-      }
-      const iconName = iconPicker.getValue()
-      const confirm = confirmInput.checked
-      const showOutput = outputInput.checked
-
-      if (!name) {
-        errorEl.textContent = 'Informe um nome para a ação.'
-        errorEl.style.display = 'block'
-        return
-      }
-      if (!command) {
-        errorEl.textContent = 'Informe o executável.'
-        errorEl.style.display = 'block'
-        return
-      }
-
-      submitBtn.disabled = true
+    const nameField = createField({ label: "Texto do botao (opcional)", hint: "Se deixar vazio, usa o proprio comando." })
+    const nameInput = document.createElement("input")
+    nameInput.className = "field__input"; nameInput.placeholder = "Ex.: Build"
+    nameInput.value = editing && editing.name && editing.name !== formatActionCommand(editing) ? editing.name : ""
+    nameField.appendChild(nameInput)
+    const error = document.createElement("p"); error.className = "field__error"; error.hidden = true
+    const actionsRow = document.createElement("div"); actionsRow.className = "actions-form__actions"
+    const submit = createButton({ label: editing ? "Salvar botao" : "Criar botao", variant: "primary", type: "submit" })
+    const cancel = createButton({ label: "Cancelar", variant: "ghost" })
+    cancel.addEventListener("click", () => { formHost.replaceChildren(renderForm({ mode: "create", initial: null })) })
+    actionsRow.append(submit, cancel)
+    form.append(commandField, cwdField, nameField, error, actionsRow)
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault()
+      const commandLine = commandInput.value.trim(); const cwd = cwdInput.value.trim()
+      if (!commandLine) { error.textContent = "Informe o comando, ex.: npm run build"; error.hidden = false; commandInput.focus(); return }
+      if (!cwd) { error.textContent = "Informe onde executar: a pasta em que o comando roda."; error.hidden = false; cwdInput.focus(); return }
+      error.hidden = true; submit.disabled = true
+      const payload = { commandLine, cwd, name: nameInput.value.trim(), icon: editing ? editing.icon : "play", description: editing ? editing.description : null, env: editing ? editing.env : {}, confirm: editing ? editing.confirm : false, showOutput: editing ? editing.showOutput : true }
       try {
-        if (mode === 'create') {
-          await window.api.actions.create({
-            projectId,
-            name,
-            icon: iconName,
-            description,
-            command,
-            args,
-            cwd,
-            env,
-            confirm,
-            showOutput
-          })
-          nameInput.value = ''
-          descInput.value = ''
-          execInput.value = ''
-          argsEditor.element.querySelector('.list-editor__rows').replaceChildren()
-          argsEditor.addRow()
-          envEditor.element.querySelector('.list-editor__rows').replaceChildren()
-          cwdInput.value = ''
-          confirmInput.checked = false
-          outputInput.checked = true
-        } else {
-          await window.api.actions.update(initial.id, {
-            name,
-            icon: iconName,
-            description,
-            command,
-            args,
-            cwd,
-            env,
-            confirm,
-            showOutput
-          })
-          wrap.remove()
-        }
-        await refresh()
-      } catch (err) {
-        console.error('actions:create/update failed', err)
-        errorEl.textContent = err?.message || 'Falha ao salvar a ação.'
-        errorEl.style.display = 'block'
-      } finally {
-        submitBtn.disabled = false
-      }
+        if (editing) await window.api.actions.update(editing.id, payload)
+        else await window.api.actions.create(projectId, payload)
+        showToast(editing ? "Botao atualizado." : "Botao criado.", "success")
+        await refresh(); formHost.replaceChildren(renderForm({ mode: "create", initial: null }))
+      } catch (err) { error.textContent = err && err.message ? err.message : "Nao foi possivel salvar o botao."; error.hidden = false }
+      finally { submit.disabled = false }
     })
-
-    return wrap
+    wrap.appendChild(form); return wrap
   }
-
-  formHost.appendChild(renderForm({ mode: 'create', initial: {} }))
+formHost.appendChild(renderForm({ mode: 'create', initial: {} }))
 
   refresh()
 

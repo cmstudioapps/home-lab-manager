@@ -13,6 +13,7 @@
 // (e.g. no temperature sensor) are shown as "indisponível", never
 // invented.
 
+import { createUrlMonitorsSection } from '../components/url-monitors-section.js';
 import { createMetricChart } from '../components/metric-chart.js'
 
 const MAX_CHART_POINTS = 120
@@ -185,6 +186,8 @@ export function renderMonitorView() {
   `
   procCard.appendChild(table)
   section.appendChild(procCard)
+  const urlMonitors = createUrlMonitorsSection()
+  section.appendChild(urlMonitors)
   const tbody = table.querySelector('tbody')
 
   function renderProcesses(topProcesses) {
@@ -343,6 +346,7 @@ export function renderMonitorView() {
     teardownObserver.disconnect()
     unsubscribeSample()
     unsubscribeTheme()
+      if (urlMonitors.__dispose) urlMonitors.__dispose()
     cpuChart.destroy()
     ramChart.destroy()
     netChart.destroy()

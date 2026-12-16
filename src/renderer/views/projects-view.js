@@ -15,7 +15,7 @@
 
 import { icon } from '../icons/icons.js'
 import { createButton } from '../components/button.js'
-import { createProjectCard } from '../components/project-card.js'
+import { createProjectCard, setProjectCardStatus } from '../components/project-card.js'
 import { openProjectForm } from './project-form.js'
 
 /**
@@ -53,6 +53,8 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   section.appendChild(dropzone)
 
   const gridHost = document.createElement('div')
+  const liveStatusByProject = new Map()
+  let lastProjects = []
   section.appendChild(gridHost)
 
   async function refresh() {
@@ -63,6 +65,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
     } catch (err) {
       console.error('projects:list failed', err)
     }
+      lastProjects = projects
 
     if (projects.length === 0) {
       const card = document.createElement('div')
@@ -87,6 +90,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       grid.appendChild(
         createProjectCard({
           project,
+            liveStatus: liveStatusByProject.get(project.id),
           onOpen: onOpenProject,
           onOpenFolder: handleOpenFolder,
           onEdit: handleEdit,
@@ -95,7 +99,37 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       )
     }
     gridHost.appendChild(grid)
+    void refreshLiveStatuses(projects)
   }
+
+  // Status de cada card derivado dos processos ao vivo (o campo
+  // persistido project.status fica defasado e mostrava Parado com
+  // o comando executando). Atualiza as pills sem reconstruir a grade.
+  async function refreshLiveStatuses(projects) {
+    try {
+      const [statuses, commandLists] = await Promise.all([
+        window.api.processes.listStatuses(),
+        Promise.all(projects.map((p) => window.api.commands.list(p.id).catch(() => [])))
+      ])
+      const byCommand = new Map(statuses.map((s) => [s.commandId, s.status]))
+      projects.forEach((p, i) => {
+        const sts = commandLists[i].map((cmd) => byCommand.get(cmd.id))
+        liveStatusByProject.set(p.id, sts.some((s) => s === "running" || s === "starting") ? "running" : sts.some((s) => s === "error") ? "error" : "stopped")
+      })
+      for (const cardEl of gridHost.querySelectorAll(".project-card")) {
+        const status = liveStatusByProject.get(Number(cardEl.dataset.projectId))
+        if (status) setProjectCardStatus(cardEl, status)
+      }
+    } catch {
+      // Mantem o exibido; proxima mudanca de processo tenta de novo.
+    }
+  }
+
+  // Processo iniciou/parou com a lista aberta: atualiza na hora.
+  const unsubscribeProcesses = window.api.processes.onEvent(() => {
+    if (!gridHost.isConnected) { unsubscribeProcesses(); return }
+    void refreshLiveStatuses(lastProjects)
+  })
 
   async function handleOpenFolder(project) {
     try {

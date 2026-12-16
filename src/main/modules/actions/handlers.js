@@ -1,3 +1,6 @@
+import { parseCommandLine } from '../projects/handlers.js';
+import { existsSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 // IPC handlers for the actions:* channel namespace — Stage 6.
 //
 // SECURITY: `actions:run`/`actions:stop`/`actions:output` take an
@@ -30,6 +33,16 @@ import * as runner from './runner.js'
  * @param {{ partial?: boolean }} [opts]
  */
 function sanitizeActionInput(input, { partial = false } = {}) {
+  if (input && typeof input === "object" && typeof input.commandLine === "string") {
+    const commandLine = input.commandLine.trim();
+    if (!commandLine) throw new Error("Informe o comando, ex.: npm run build");
+    const parsed = parseCommandLine(commandLine);
+    const cwdRaw = typeof input.cwd === "string" ? input.cwd.trim() : "";
+    if (!cwdRaw) throw new Error("Informe onde executar: a pasta em que o comando roda.");
+    const cwd = resolve(cwdRaw);
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error("A pasta em Onde executar nao existe: " + cwd);
+    input = { ...input, name: (typeof input.name === "string" && input.name.trim()) || commandLine.slice(0, 200), command: parsed.command, args: parsed.args, cwd };
+  }
   assertPlainObject(input, 'input')
   const out = {}
 

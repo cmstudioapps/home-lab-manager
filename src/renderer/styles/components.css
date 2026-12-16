@@ -1873,3 +1873,18 @@
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
 }
+
+/* Formularios diretos (comando/botao/automacao/monitoramento) */
+input, select, textarea, button { -webkit-app-region: no-drag; pointer-events: auto; }
+.field__input, .field__select, .field__textarea { -webkit-app-region: no-drag; pointer-events: auto; user-select: text; cursor: text; }
+select.field__input { cursor: pointer; }
+.field__input--mono { font-family: var(--font-mono); font-size: 12.5px; }
+.manual-command-form, .actions-form { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; padding: 14px; background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.monitor-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); margin-bottom: 8px; }
+.text-muted { color: var(--color-text-muted); font-size: 12.5px; }
+.card { background: var(--color-bg-elevated); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 14px; margin-bottom: 14px; }
+
+.form-error {
+  color: var(--color-danger);
+  font-size: var(--font-size-sm);
+}

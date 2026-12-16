@@ -600,6 +600,12 @@ export function createCommandsHero({ project, onGoToCommands }) {
  * @param {{ project: object }} options
  * @returns {HTMLElement}
  */
+
+function formatCommandLine(cmd) {
+  const parts=[cmd.command||"", ...(Array.isArray(cmd.args)?cmd.args:[])];
+  return parts.filter(Boolean).map((part)=>/\s/.test(part)?String.fromCharCode(34)+String(part).replace(/"/g,String.fromCharCode(92)+String.fromCharCode(34))+String.fromCharCode(34):part).join(" ");
+}
+
 export function createCommandsSection({ project }) {
   const registry = getOrCreateRegistry({ project })
 
@@ -941,175 +947,59 @@ export function createCommandsSection({ project }) {
 
   // ---- manual command form --------------------------------------------
 
-  function renderManualForm({ mode, initial } = { mode: 'create', initial: {} }) {
-    const wrap = document.createElement('div')
-    wrap.className = 'manual-command-form'
-
-    if (mode === 'create') {
-      const note = document.createElement('div')
-      note.className = 'field__hint'
-      note.style.marginBottom = 'var(--space-3)'
-      note.textContent = 'O executável (ex: npm, python3, ./script.sh) e os argumentos ficam separados de propósito — isso evita erros de parsing de aspas/espaços ao iniciar o processo.'
-      wrap.appendChild(note)
+    function renderManualForm({ mode, initial, onCancel, onSaved }) {
+    const wrap = document.createElement("div");
+    const editing = mode === "edit" ? initial : null;
+    const form = document.createElement("form");
+    form.className = "manual-command-form";
+    form.noValidate = true;
+    const commandField = createField({ label: "Comando", hint: "Um comando direto, ex.: npm start" });
+    const commandInput = document.createElement("input");
+    commandInput.className = "field__input field__input--mono";
+    commandInput.placeholder = "npm start";
+    commandInput.value = editing ? formatCommandLine(editing) : "";
+    commandField.append(commandInput);
+    const cwdField = createField({ label: "Onde executar", hint: "Pasta em que o comando roda." });
+    const cwdInput = document.createElement("input");
+    cwdInput.className = "field__input field__input--mono";
+    cwdInput.placeholder = project.directory || "/home/caio/Documentos/meu-projeto";
+    cwdInput.value = (editing && editing.cwd) || project.directory || "";
+    cwdField.append(cwdInput);
+    const error = document.createElement("p");
+    error.className = "field__error"; error.hidden = true;
+    const actions = document.createElement("div");
+    actions.className = "manual-command-form__actions";
+    const submit = createButton({ label: editing ? "Salvar comando" : "Adicionar comando", variant: "primary", type: "submit" });
+    actions.append(submit);
+    if (editing) {
+      const cancel = createButton({ label: "Cancelar", variant: "ghost" });
+      cancel.addEventListener("click", () => { if (onCancel) onCancel(); });
+      actions.append(cancel);
     }
-
-    const heading = document.createElement('div')
-    heading.className = 'section-title'
-    heading.style.fontSize = 'var(--text-md)'
-    heading.style.marginBottom = 'var(--space-3)'
-    heading.textContent = mode === 'create' ? 'Novo comando manual' : `Editar "${initial.label}"`
-    wrap.appendChild(heading)
-
-    const fields = document.createElement('div')
-    fields.style.display = 'flex'
-    fields.style.flexDirection = 'column'
-    fields.style.gap = 'var(--space-4)'
-
-    const labelField = createField({ label: 'Rótulo' })
-    const labelInput = document.createElement('input')
-    labelInput.type = 'text'
-    labelInput.className = 'field__input'
-    labelInput.placeholder = 'Ex: Build de produção'
-    labelInput.value = initial.label ?? ''
-    labelField.appendChild(labelInput)
-    fields.appendChild(labelField)
-
-    const execRow = document.createElement('div')
-    execRow.className = 'field-row'
-
-    const execField = createField({ label: 'Executável', hint: 'Só o binário/comando, sem argumentos' })
-    const execInput = document.createElement('input')
-    execInput.type = 'text'
-    execInput.className = 'field__input'
-    execInput.placeholder = 'Ex: npm, python3, ./script.sh'
-    execInput.value = initial.command ?? ''
-    execField.appendChild(execInput)
-    execRow.appendChild(execField)
-    fields.appendChild(execRow)
-
-    const argsField = createField({ label: 'Argumentos', hint: 'Um argumento por linha — mantidos separados do executável' })
-    const argsEditor = createListEditor({ columns: [{ placeholder: 'Ex: run, build, --flag' }], addLabel: 'Adicionar argumento' })
-    for (const arg of initial.args ?? []) argsEditor.addRow([arg])
-    if (!initial.args || initial.args.length === 0) argsEditor.addRow()
-    argsField.appendChild(argsEditor.element)
-    fields.appendChild(argsField)
-
-    const cwdField = createField({ label: 'Diretório de trabalho (opcional)', hint: 'Padrão: diretório do projeto' })
-    const cwdInput = document.createElement('input')
-    cwdInput.type = 'text'
-    cwdInput.className = 'field__input'
-    cwdInput.placeholder = project.directory
-    cwdInput.value = initial.cwd && initial.cwd !== project.directory ? initial.cwd : ''
-    cwdField.appendChild(cwdInput)
-    fields.appendChild(cwdField)
-
-    const envField = createField({ label: 'Variáveis de ambiente (opcional)' })
-    const envEditor = createListEditor({
-      columns: [{ placeholder: 'CHAVE' }, { placeholder: 'valor' }],
-      addLabel: 'Adicionar variável'
-    })
-    for (const [key, value] of Object.entries(initial.env ?? {})) envEditor.addRow([key, value])
-    envField.appendChild(envEditor.element)
-    fields.appendChild(envField)
-
-    const healthUrlField = createField({
-      label: 'URL de verificação HTTP (opcional)',
-      hint: 'Alcançabilidade HTTP — não é o mesmo que o status do processo'
-    })
-    const healthUrlInput = document.createElement('input')
-    healthUrlInput.type = 'text'
-    healthUrlInput.className = 'field__input'
-    healthUrlInput.placeholder = 'Ex: http://localhost:3000/health'
-    healthUrlInput.value = initial.healthUrl ?? ''
-    healthUrlField.appendChild(healthUrlInput)
-    fields.appendChild(healthUrlField)
-
-    const errorEl = document.createElement('div')
-    errorEl.className = 'field__error'
-    errorEl.style.display = 'none'
-    fields.appendChild(errorEl)
-
-    const footer = document.createElement('div')
-    footer.className = 'modal-footer'
-    footer.style.paddingTop = '0'
-
-    const cancelBtn = createButton({ label: 'Cancelar', variant: 'ghost' })
-    cancelBtn.addEventListener('click', () => {
-      if (mode === 'edit') {
-        wrap.remove()
-      } else {
-        manualDisclosure.setOpen(false)
-      }
-    })
-    footer.appendChild(cancelBtn)
-
-    const submitBtn = createButton({
-      label: mode === 'create' ? 'Adicionar comando' : 'Salvar alterações',
-      variant: 'primary'
-    })
-    footer.appendChild(submitBtn)
-    fields.appendChild(footer)
-
-    wrap.appendChild(fields)
-
-    submitBtn.addEventListener('click', async () => {
-      errorEl.style.display = 'none'
-
-      const label = labelInput.value.trim()
-      const command = execInput.value.trim()
-      const args = argsEditor.getValues().map((row) => row[0])
-      const cwd = cwdInput.value.trim() || null
-      const healthUrl = healthUrlInput.value.trim() || null
-      const envRows = envEditor.getValues()
-      const env = {}
-      for (const [key, value] of envRows) {
-        if (!key) continue
-        env[key] = value ?? ''
-      }
-
-      if (!label) {
-        errorEl.textContent = 'Informe um rótulo para o comando.'
-        errorEl.style.display = 'block'
-        return
-      }
-      if (!command) {
-        errorEl.textContent = 'Informe o executável.'
-        errorEl.style.display = 'block'
-        return
-      }
-
-      submitBtn.disabled = true
+    form.append(commandField, cwdField, error, actions);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const commandLine = commandInput.value.trim();
+      const cwd = cwdInput.value.trim();
+      if (!commandLine) { error.textContent = "Informe o comando, ex.: npm start"; error.hidden = false; commandInput.focus(); return; }
+      if (!cwd) { error.textContent = "Informe onde executar: a pasta em que o comando roda."; error.hidden = false; cwdInput.focus(); return; }
+      error.hidden = true; submit.disabled = true;
       try {
-        if (mode === 'create') {
-          await window.api.commands.addManual(project.id, { label, command, args, cwd, env, healthUrl })
-          labelInput.value = ''
-          execInput.value = ''
-          argsEditor.element.querySelector('.list-editor__rows').replaceChildren()
-          argsEditor.addRow()
-          envEditor.element.querySelector('.list-editor__rows').replaceChildren()
-          cwdInput.value = ''
-          healthUrlInput.value = ''
-          manualDisclosure.setOpen(false)
-          showToast({ title: `"${label}" registrado` })
-        } else {
-          await window.api.commands.update(initial.id, { label, command, args, cwd, env, healthUrl })
-          wrap.remove()
-          showToast({ title: `"${label}" atualizado` })
-        }
-        await registry.refresh()
+        if (editing) await window.api.commands.update(editing.id, { commandLine, cwd });
+        else await window.api.commands.addManual(project.id, { commandLine, cwd });
+        
+        showToast(editing ? "Comando atualizado." : "Comando adicionado.", "success");
+        if (onSaved) await onSaved();
+        
       } catch (err) {
-        console.error('commands:addManual/update failed', err)
-        errorEl.textContent = err?.message || 'Falha ao salvar o comando.'
-        errorEl.style.display = 'block'
-      } finally {
-        submitBtn.disabled = false
-      }
-    })
-
-    return wrap
+        error.textContent = err && err.message ? err.message : "Nao foi possivel salvar o comando.";
+        error.hidden = false;
+      } finally { submit.disabled = false; }
+    });
+    wrap.append(form); return wrap;
   }
 
-  // This tab is never disposed on tab-switch (see project-detail-view.js
+// This tab is never disposed on tab-switch (see project-detail-view.js
   // buildTab — only heavy tabs with open handles/PTYs get a `dispose`),
   // so its render-listener subscription lives as long as the registry
   // itself and is cleaned up together with it by destroyCommandsRegistry
