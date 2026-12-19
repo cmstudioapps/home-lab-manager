@@ -271,6 +271,20 @@ const api = {
       return () => ipcRenderer.removeListener('projmon:governor', listener)
     }
   },
+  tunnel: {
+    // Internet por projeto: o renderer só passa o projectId (e as
+    // respostas da configuração guiada) — nunca comando, caminho ou token.
+    getState: (projectId) => invoke('tunnel:getState', projectId),
+    listStates: () => invoke('tunnel:listStates'),
+    configure: (projectId, input) => invoke('tunnel:configure', projectId, input),
+    start: (projectId) => invoke('tunnel:start', projectId),
+    stop: (projectId) => invoke('tunnel:stop', projectId),
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('tunnel:event', listener)
+      return () => ipcRenderer.removeListener('tunnel:event', listener)
+    }
+  },
   monitors: {
     list: () => ipcRenderer.invoke("monitors:list"),
     create: (input) => ipcRenderer.invoke("monitors:create", input),

@@ -84,6 +84,11 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       return
     }
 
+    let tunnelByProject = new Map()
+    try {
+      const states = await window.api.tunnel.listStates()
+      tunnelByProject = new Map(states.map((s) => [s.projectId, s]))
+    } catch { /* sem estado de internet, o cartão mostra o resto */ }
     const grid = document.createElement('div')
     grid.className = 'projects-grid'
     for (const project of projects) {
@@ -91,6 +96,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
         createProjectCard({
           project,
             liveStatus: liveStatusByProject.get(project.id),
+            tunnelState: tunnelByProject.get(project.id),
           onOpen: onOpenProject,
           onOpenFolder: handleOpenFolder,
           onEdit: handleEdit,

@@ -42,6 +42,7 @@ import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
 import { createMetricChart } from '../components/metric-chart.js'
+import { createTunnelSection } from '../components/tunnel-section.js'
 
 const MONITOR_MAX_CHART_POINTS = 120
 
@@ -320,6 +321,12 @@ export function renderProjectDetailView({ project, onBack }) {
     heroWrap.appendChild(hero.element)
     wrap.appendChild(heroWrap)
 
+    const tunnelWrap = document.createElement('div')
+    tunnelWrap.style.marginTop = 'var(--space-5)'
+    const tunnelSection = createTunnelSection({ project })
+    tunnelWrap.appendChild(tunnelSection.element)
+    wrap.appendChild(tunnelWrap)
+
     const dbSectionWrap = document.createElement('div')
     dbSectionWrap.style.marginTop = 'var(--space-5)'
 
@@ -416,7 +423,7 @@ export function renderProjectDetailView({ project, onBack }) {
 
     return {
       element: wrap,
-      dispose: () => hero.dispose()
+      dispose: () => { hero.dispose(); tunnelSection.dispose() }
     }
   }
 

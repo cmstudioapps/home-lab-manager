@@ -20,7 +20,7 @@ const STATUS_LABEL = {
  *   onDelete: (project) => void
  * }} options
  */
-export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, onEdit, onDelete }) {
+export function createProjectCard({ project, liveStatus, tunnelState, onOpen, onOpenFolder, onEdit, onDelete }) {
   const el = document.createElement('div')
   el.className = 'card card--interactive project-card'
   el.dataset.projectId = String(project.id)
@@ -75,6 +75,13 @@ export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, o
   }
 
   el.appendChild(meta)
+
+  if (tunnelState?.status === 'online' && tunnelState.url) {
+    const online = document.createElement('div')
+    online.className = 'section-hint'
+    online.textContent = `🌐 No ar em ${tunnelState.url.replace(/^https:\/\//, '')}`
+    el.appendChild(online)
+  }
 
   const actions = document.createElement('div')
   actions.className = 'project-card__actions'

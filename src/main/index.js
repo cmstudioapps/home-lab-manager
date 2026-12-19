@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, dialog } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerHandlers } from './ipc/router.js'
@@ -23,6 +23,8 @@ import { buildAutomationsHandlers } from './modules/automations/handlers.js'
 import * as automationsScheduler from './modules/automations/scheduler.js'
 import { buildProjmonHandlers } from './modules/projmon/handlers.js'
 import { buildUrlMonitorHandlers } from './modules/url-monitor/handlers.js'
+import { buildTunnelHandlers } from './modules/tunnel/handlers.js'
+import * as tunnelService from './modules/tunnel/service.js'
 import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
 import * as projmonGovernor from './modules/projmon/governor.js'
@@ -59,6 +61,20 @@ async function createMainWindow() {
     mainWindow?.show()
   })
   mainWindow.setMenuBarVisibility(false)
+
+  mainWindow.on('close', (event) => {
+    if (tunnelService.anyOnline()) {
+      const choice = dialog.showMessageBoxSync(mainWindow, {
+        type: 'question',
+        buttons: ['Fechar mesmo assim', 'Continuar aberto'],
+        defaultId: 1,
+        cancelId: 1,
+        message: 'Fechar o Home Lab vai tirar seu site do ar.',
+        detail: 'Quem tentar entrar vai ver a página de "volto já" (se ela estiver ligada) ou um erro. Fechar mesmo assim?'
+      })
+      if (choice !== 0) event.preventDefault()
+    }
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null
@@ -214,6 +230,20 @@ async function bootstrap() {
   registerHandlers(buildAutomationsHandlers())
   registerHandlers(buildProjmonHandlers())
   registerHandlers(buildUrlMonitorHandlers())
+  registerHandlers(buildTunnelHandlers())
+  tunnelService.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('tunnel:event', payload)
+  })
+  // "Colocar no ar junto com o servidor": quando um comando do projeto
+  // sobe e o projeto pediu isso, o túnel dele sobe junto.
+  processManager.onEvent((payload) => {
+    if (payload?.type === 'status' && payload.status === 'running') {
+      try {
+        const cmd = commandsService.getCommand(payload.commandId)
+        if (cmd?.projectId) void tunnelService.maybeAutoStart(cmd.projectId)
+      } catch { /* comando removido no meio do caminho */ }
+    }
+  })
   startUrlMonitors()
   wireNativeThemeBroadcast()
   wireProcessEventsBroadcast()
@@ -276,6 +306,7 @@ app.on('before-quit', (event) => {
   closeAllSqlite()
   Promise.all([
     processManager.stopAll().catch((err) => console.error('processes: stopAll on before-quit failed', err)),
-    stopAllActions().catch((err) => console.error('actions: stopAll on before-quit failed', err))
+    stopAllActions().catch((err) => console.error('actions: stopAll on before-quit failed', err)),
+    tunnelService.stopAll().catch((err) => console.error('tunnel: stopAll on before-quit failed', err))
   ]).finally(() => app.exit(0))
 })

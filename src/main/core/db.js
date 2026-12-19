@@ -233,6 +233,21 @@ const MIGRATIONS = [
       db.exec("CREATE TABLE IF NOT EXISTS url_monitors (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL, interval_seconds INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, last_status TEXT, last_checked_at TEXT, last_http_status INTEGER, last_response_ms INTEGER, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
       db.exec("CREATE TABLE IF NOT EXISTS url_monitor_events (id INTEGER PRIMARY KEY AUTOINCREMENT, monitor_id INTEGER, status TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)");
     }
+  },
+  {
+    // Internet por projeto (cm-tunnel embutido): só o que é do Home Lab.
+    // As escolhas do túnel em si (endereço, modo) ficam no
+    // .cm-tunnel.json da pasta de cada projeto — configuração individual
+    // por projeto, nunca global. Colunas na linha do projeto, como a 006.
+    // Token nunca entra aqui.
+    name: '009_project_tunnel_settings',
+    up(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN tunnel_auto_start INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN tunnel_fallback INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN tunnel_last_url TEXT;
+      `)
+    }
   }
 ]
 
