@@ -1,0 +1,373 @@
+// "Production mode" — the safety net the user asked for a homelab tool
+// to have: when a project is in production mode, its commands run from
+// a FROZEN SNAPSHOT of the project directory, taken the last time the
+// user clicked "Deployar". Editing files in the live project directory
+// never affects the running process until an explicit deploy.
+//
+// Mirrors the same guarantee for one designated database file per
+// project: a "production" copy is taken via better-sqlite3's WAL-safe
+// `.backup()` API (never a raw byte copy, which could grab an
+// in-flight write), kept separate from the live file the user keeps
+// editing/testing against in the SQLite explorer.
+//
+// SAFETY INVARIANTS (audited):
+//   - The live project directory is only ever READ from here, never
+//     written to — deploying copies OUT of it, never into it.
+//   - Deploying is refused while any of the project's commands are
+//     still running (no swapping files out from under a live process).
+//   - If production mode is on but nothing has been deployed yet,
+//     resolveEffectiveCwd() THROWS rather than silently falling back to
+//     the live directory — that fallback would quietly defeat the
+//     entire guarantee.
+//   - All destination paths live under Electron's own userData folder;
+//     nothing here ever executes a shell or an arbitrary command.
+
+import { app } from 'electron'
+import Database from 'better-sqlite3'
+import fsSync from 'node:fs'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { getDb } from '../../core/db.js'
+
+// ---------------------------------------------------------------------
+// Paths
+// ---------------------------------------------------------------------
+
+function deploymentsRootDir() {
+  return path.join(app.getPath('userData'), 'deployments')
+}
+
+function projectDeployDir(projectId) {
+  return path.join(deploymentsRootDir(), String(projectId))
+}
+
+/** The frozen project-directory snapshot a production-mode project runs from. */
+export function currentSnapshotDir(projectId) {
+  return path.join(projectDeployDir(projectId), 'current')
+}
+
+function dbDeployDir(projectId) {
+  return path.join(projectDeployDir(projectId), 'db')
+}
+
+export function hasDeployment(projectId) {
+  try {
+    return fsSync.statSync(currentSnapshotDir(projectId)).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// ---------------------------------------------------------------------
+// Per-project production settings (raw columns on `projects`, same
+// convention as modules/projmon/settings-service.js)
+// ---------------------------------------------------------------------
+
+/**
+ * @param {number} projectId
+ * @returns {{ productionMode: boolean, productionDbSourcePath: string|null, lastDeployedAt: string|null }}
+ */
+export function getProjectDeploySettings(projectId) {
+  const db = getDb()
+  const row = db
+    .prepare('SELECT production_mode, production_db_source_path, last_deployed_at FROM projects WHERE id = ?')
+    .get(projectId)
+  if (!row) throw new Error(`Project ${projectId} not found`)
+  return {
+    productionMode: Boolean(row.production_mode),
+    productionDbSourcePath: row.production_db_source_path,
+    lastDeployedAt: row.last_deployed_at
+  }
+}
+
+function getProjectDirectory(projectId) {
+  const db = getDb()
+  const row = db.prepare('SELECT directory FROM projects WHERE id = ?').get(projectId)
+  if (!row) throw new Error(`Project ${projectId} not found`)
+  return row.directory
+}
+
+export function setProductionMode(projectId, enabled) {
+  const db = getDb()
+  const result = db
+    .prepare(
+      `UPDATE projects SET production_mode = @enabled,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+    )
+    .run({ projectId, enabled: enabled ? 1 : 0 })
+  if (result.changes === 0) throw new Error(`Project ${projectId} not found`)
+  return getProjectDeploySettings(projectId)
+}
+
+/**
+ * Designates one of the project's own data files as "the production
+ * database" — validated to be a real .db/.sqlite/.sqlite3 file that
+ * lives inside the project's directory tree. `null` clears it.
+ * @param {number} projectId
+ * @param {string|null} dbPath
+ */
+export function setProductionDbSource(projectId, dbPath) {
+  const directory = getProjectDirectory(projectId)
+
+  if (dbPath !== null) {
+    const resolved = path.resolve(dbPath)
+    const relative = path.relative(directory, resolved)
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      throw new Error('O banco de dados precisa estar dentro da pasta do projeto')
+    }
+    const ext = path.extname(resolved).toLowerCase()
+    if (!['.db', '.sqlite', '.sqlite3'].includes(ext)) {
+      throw new Error('Selecione um arquivo .db, .sqlite ou .sqlite3')
+    }
+    if (!fsSync.existsSync(resolved)) {
+      throw new Error(`Arquivo não encontrado: ${resolved}`)
+    }
+  }
+
+  const db = getDb()
+  const result = db
+    .prepare(
+      `UPDATE projects SET production_db_source_path = @dbPath,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+    )
+    .run({ projectId, dbPath: dbPath !== null ? path.resolve(dbPath) : null })
+  if (result.changes === 0) throw new Error(`Project ${projectId} not found`)
+  return getProjectDeploySettings(projectId)
+}
+
+// ---------------------------------------------------------------------
+// The cwd substitution hook used by processes/manager.js. Kept
+// synchronous and dependency-free (no import of the process manager
+// itself) specifically so it can be called from manager.js without
+// introducing a circular import.
+// ---------------------------------------------------------------------
+
+/**
+ * @param {{ projectId: number, projectDirectory: string, originalCwd: string|null, productionMode: boolean }} args
+ * @returns {string|null} the cwd to actually spawn with
+ */
+export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, productionMode }) {
+  if (!productionMode) return originalCwd
+
+  if (!hasDeployment(projectId)) {
+    throw new Error(
+      'Este projeto está em modo de produção mas ainda não foi implantado. Clique em "Deployar" antes de iniciar.'
+    )
+  }
+
+  const snapshotDir = currentSnapshotDir(projectId)
+  const liveCwd = originalCwd || projectDirectory
+  const relative = path.relative(projectDirectory, liveCwd)
+
+  // cwd lives outside the project tree entirely (unusual) — nothing to
+  // freeze there, so leave it pointed at the live path.
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return liveCwd
+
+  return path.join(snapshotDir, relative)
+}
+
+// ---------------------------------------------------------------------
+// Deploy
+// ---------------------------------------------------------------------
+
+/** Bounded directory walk for the "pending changes since last deploy?"
+ * heuristic — same depth/entry-budget spirit as the data-file scanner,
+ * since node_modules-sized trees could otherwise make this expensive. */
+const FINGERPRINT_MAX_ENTRIES = 20000
+const SKIP_DIR_NAMES = new Set(['.git'])
+
+async function fingerprint(rootDir) {
+  let fileCount = 0
+  let totalSize = 0
+  let maxMtimeMs = 0
+  let budget = 0
+
+  async function walk(dir) {
+    if (budget > FINGERPRINT_MAX_ENTRIES) return
+    let entries
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (budget > FINGERPRINT_MAX_ENTRIES) return
+      budget += 1
+      if (entry.isDirectory()) {
+        if (SKIP_DIR_NAMES.has(entry.name)) continue
+        await walk(path.join(dir, entry.name))
+        continue
+      }
+      if (entry.isFile()) {
+        try {
+          const stat = await fs.stat(path.join(dir, entry.name))
+          fileCount += 1
+          totalSize += stat.size
+          if (stat.mtimeMs > maxMtimeMs) maxMtimeMs = stat.mtimeMs
+        } catch {
+          // Unreadable/raced away — skip.
+        }
+      }
+    }
+  }
+
+  await walk(rootDir)
+  return { fileCount, totalSize, maxMtimeMs, truncated: budget > FINGERPRINT_MAX_ENTRIES }
+}
+
+/**
+ * Cheap on-demand heuristic for "has the live directory changed since
+ * the last deploy?" — compares file count / total size / newest mtime
+ * between the live directory and the frozen snapshot, rather than
+ * hashing every byte (which would be far too slow for node_modules-
+ * sized project trees). Not cryptographically exact, but more than
+ * enough to drive a UI hint.
+ * @param {number} projectId
+ */
+export async function hasPendingChanges(projectId) {
+  if (!hasDeployment(projectId)) return { deployed: false, pending: false }
+  const directory = getProjectDirectory(projectId)
+  const [live, deployed] = await Promise.all([
+    fingerprint(directory),
+    fingerprint(currentSnapshotDir(projectId))
+  ])
+  const pending =
+    live.fileCount !== deployed.fileCount ||
+    live.totalSize !== deployed.totalSize ||
+    live.maxMtimeMs > deployed.maxMtimeMs
+  return { deployed: true, pending }
+}
+
+/**
+ * Builds the `fs.cp` exclude filter: always skips `.git`; when a
+ * production db is designated, also skips that file (and its WAL/SHM
+ * sidecar files) so the generic folder copy doesn't race a raw byte
+ * copy against the dedicated, WAL-safe `.backup()` step below.
+ * @param {string} projectDirectory
+ * @param {string|null} dbSourcePath
+ */
+function buildCopyFilter(projectDirectory, dbSourcePath) {
+  const excludedAbsolute = dbSourcePath
+    ? new Set([dbSourcePath, `${dbSourcePath}-wal`, `${dbSourcePath}-shm`, `${dbSourcePath}-journal`])
+    : null
+
+  return (src) => {
+    const relative = path.relative(projectDirectory, src)
+    const segments = relative.split(path.sep)
+    if (segments.includes('.git')) return false
+    if (excludedAbsolute && excludedAbsolute.has(src)) return false
+    return true
+  }
+}
+
+/**
+ * Takes a WAL-safe snapshot of the designated production database (if
+ * any) into the deploy folder, at the same relative path it has inside
+ * the project directory — so the deployed code's own relative path to
+ * its database file keeps resolving correctly. Rotates the previous
+ * production db to a single `.previous` backup first (a minimal safety
+ * net; full history is left to the user's own "Exportar" action).
+ * @param {number} projectId
+ * @param {string} projectDirectory
+ * @param {string} dbSourcePath
+ */
+async function snapshotProductionDb(projectId, projectDirectory, dbSourcePath) {
+  const relative = path.relative(projectDirectory, dbSourcePath)
+  const destPath = path.join(currentSnapshotDir(projectId), relative)
+  await fs.mkdir(path.dirname(destPath), { recursive: true })
+
+  if (fsSync.existsSync(destPath)) {
+    await fs.rm(`${destPath}.previous`, { force: true })
+    await fs.rename(destPath, `${destPath}.previous`)
+  }
+
+  // better-sqlite3's .backup() is WAL-aware and produces a consistent
+  // snapshot even if the live file is mid-write — a plain fs.copyFile
+  // could otherwise grab a torn read.
+  const source = new Database(dbSourcePath, { readonly: true, fileMustExist: true })
+  try {
+    await source.backup(destPath)
+  } finally {
+    source.close()
+  }
+}
+
+/**
+ * Runs a full deploy for a project: refuses if any of the project's
+ * commands are currently running, copies the live directory into a
+ * fresh snapshot (excluding .git and, if designated, the production db
+ * file itself), WAL-safe-snapshots the production db separately if one
+ * is designated, then atomically swaps the new snapshot into place.
+ *
+ * @param {number} projectId
+ * @param {{ listProjectCommandStatuses: (projectId: number) => Array<{status: string}> }} deps
+ *   Injected rather than imported directly, to avoid a circular import
+ *   with processes/manager.js (same pattern as logs/appender.js's
+ *   wireToProcessManager). The caller (handlers.js) already imports
+ *   both commandsService and processManager normally.
+ */
+export async function deploy(projectId, { listProjectCommandStatuses }) {
+  const directory = getProjectDirectory(projectId)
+  const { productionDbSourcePath } = getProjectDeploySettings(projectId)
+
+  const runningStatuses = listProjectCommandStatuses(projectId)
+  if (runningStatuses.some((s) => s === 'running' || s === 'starting')) {
+    throw new Error(
+      'Pare todos os comandos em execução deste projeto antes de deployar — isso evita trocar os arquivos por baixo de um processo ativo.'
+    )
+  }
+
+  const rootDir = projectDeployDir(projectId)
+  const tmpDir = path.join(rootDir, `_tmp-${Date.now()}`)
+  const oldDir = path.join(rootDir, '_previous')
+  const currentDir = currentSnapshotDir(projectId)
+
+  await fs.mkdir(rootDir, { recursive: true })
+  await fs.rm(tmpDir, { recursive: true, force: true })
+  await fs.cp(directory, tmpDir, {
+    recursive: true,
+    filter: buildCopyFilter(directory, productionDbSourcePath)
+  })
+
+  // Atomic-ish swap: rename current -> _previous, new tmp -> current,
+  // then best-effort remove _previous. Minimizes the window where
+  // `current` doesn't exist to the gap between two renames.
+  await fs.rm(oldDir, { recursive: true, force: true })
+  if (fsSync.existsSync(currentDir)) {
+    await fs.rename(currentDir, oldDir)
+  }
+  await fs.rename(tmpDir, currentDir)
+  await fs.rm(oldDir, { recursive: true, force: true })
+
+  if (productionDbSourcePath) {
+    await snapshotProductionDb(projectId, directory, productionDbSourcePath)
+  }
+
+  const db = getDb()
+  db.prepare(
+    `UPDATE projects SET last_deployed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
+  ).run(projectId)
+
+  return getProjectDeploySettings(projectId)
+}
+
+/**
+ * Copies the CURRENT deploy snapshot (not the live directory) to a
+ * user-chosen destination — the user's own mechanism for keeping an
+ * archived copy of a particular deployed state. Read-only against the
+ * snapshot; writes only to the chosen destination.
+ * @param {number} projectId
+ * @param {string} destinationParentDir - an existing directory chosen via a native picker
+ * @param {string} projectName - used to build a readable export folder name
+ */
+export async function exportDeployment(projectId, destinationParentDir, projectName) {
+  if (!hasDeployment(projectId)) {
+    throw new Error('Nada implantado ainda para este projeto.')
+  }
+  const safeName = projectName.replace(/[^a-zA-Z0-9-_]+/g, '-')
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const destDir = path.join(destinationParentDir, `${safeName}-deploy-${stamp}`)
+  await fs.cp(currentSnapshotDir(projectId), destDir, { recursive: true })
+  return { destDir }
+}

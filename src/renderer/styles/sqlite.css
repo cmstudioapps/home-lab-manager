@@ -16,6 +16,7 @@
   gap: var(--space-2);
   max-height: calc(100vh - 220px);
   overflow-y: auto;
+  scroll-behavior: smooth;
 }
 
 .sqlite-db-block {
@@ -328,6 +329,21 @@
   height: 24px;
   align-items: center;
   justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.sqlite-table__action-btn:active {
+  transform: scale(0.92);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sqlite-table__action-btn {
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+  }
+  .sqlite-table__action-btn:active {
+    transform: none;
+  }
 }
 
 .sqlite-table__action-btn svg {
@@ -450,4 +466,28 @@
   .sqlite-layout {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---- Data grid loading skeleton ---- */
+
+.sqlite-grid-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-3);
+}
+
+.sqlite-grid-skeleton__row {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.sqlite-grid-skeleton__cell {
+  height: 14px;
+  flex: 1;
+  border-radius: var(--radius-sm);
+}
+
+.sqlite-grid-skeleton__row:first-child .sqlite-grid-skeleton__cell {
+  opacity: 0.6;
 }

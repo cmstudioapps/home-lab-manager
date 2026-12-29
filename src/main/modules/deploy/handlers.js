@@ -1,0 +1,66 @@
+// IPC handlers for the "production mode" / deploy feature. Depends on
+// commandsService + processManager only here (not in service.js) to
+// avoid a circular import between deploy/service.js and
+// processes/manager.js — service.js's resolveEffectiveCwd() is the only
+// thing processes/manager.js needs, and it has no dependency back.
+
+import { dialog, BrowserWindow } from 'electron'
+import * as deployService from './service.js'
+import * as commandsService from '../projects/commands-service.js'
+import * as processManager from '../processes/manager.js'
+import { assertPositiveInteger, assertBoolean, assertOptionalString } from '../../core/validate.js'
+
+function listProjectCommandStatuses(projectId) {
+  return commandsService.listCommands(projectId).map((cmd) => processManager.status(cmd.id).status)
+}
+
+export function buildDeployHandlers() {
+  return {
+    'deploy:getInfo': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      return {
+        ...deployService.getProjectDeploySettings(projectId),
+        hasDeployment: deployService.hasDeployment(projectId)
+      }
+    },
+
+    'deploy:setProductionMode': async (_event, projectId, enabled) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertBoolean(enabled, 'enabled')
+      return deployService.setProductionMode(projectId, enabled)
+    },
+
+    'deploy:setProductionDbSource': async (_event, projectId, dbPath) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertOptionalString(dbPath, 'dbPath')
+      return deployService.setProductionDbSource(projectId, dbPath ?? null)
+    },
+
+    'deploy:hasPendingChanges': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      return deployService.hasPendingChanges(projectId)
+    },
+
+    'deploy:run': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      return deployService.deploy(projectId, { listProjectCommandStatuses })
+    },
+
+    'deploy:exportFolder': async (event, projectId, projectName) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertOptionalString(projectName, 'projectName')
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const result = await dialog.showOpenDialog(win, {
+        title: 'Escolha onde exportar a versão implantada',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (result.canceled || result.filePaths.length === 0) return { canceled: true }
+      const { destDir } = await deployService.exportDeployment(
+        projectId,
+        result.filePaths[0],
+        projectName || `projeto-${projectId}`
+      )
+      return { canceled: false, destDir }
+    }
+  }
+}

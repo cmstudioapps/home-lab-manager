@@ -197,7 +197,10 @@ export function renderJsonView(options = {}) {
     const result = await window.api.json.validate(text)
     state.lastValidation = result
     if (result.valid) {
-      treeHost.replaceChildren(createJsonTree({ value: result.value }))
+      const treeEl = createJsonTree({ value: result.value })
+      treeEl.classList.add('enter')
+      treeHost.replaceChildren(treeEl)
+      requestAnimationFrame(() => treeEl.classList.add('is-entered'))
     } else {
       treeHost.innerHTML = `
         <div class="db-tree-empty json-tree-error">

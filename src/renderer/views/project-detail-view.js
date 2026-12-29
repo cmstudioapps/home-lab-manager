@@ -242,7 +242,22 @@ export function renderProjectDetailView({ project, onBack }) {
       entry = buildTab(activeTabId)
       mounted.set(activeTabId, entry)
     }
+    // Purely visual fade/slide-in on the newly shown tab body, applied
+    // directly to `entry.element` (never a wrapper) so teardown logic
+    // that watches that exact node — e.g. terminal-view.js's
+    // MutationObserver checking `document.body.contains(root)` — keeps
+    // working unmodified. Re-triggers on every switch, including when
+    // a tab was already cached in `mounted` from a previous visit:
+    // removing the class first (even if absent) and re-adding it next
+    // frame restarts the transition each time rather than only once.
+    entry.element.classList.remove('detail-tab-transition', 'is-entered')
+    // Force a reflow so the class removal above is committed before we
+    // re-add it — otherwise the browser can coalesce both mutations
+    // into one style recalc and skip the transition on repeat visits.
+    void entry.element.offsetWidth
+    entry.element.classList.add('detail-tab-transition')
     tabBody.appendChild(entry.element)
+    requestAnimationFrame(() => entry.element.classList.add('is-entered'))
   }
 
   function buildTab(tabId) {
@@ -704,6 +719,9 @@ export function renderProjectDetailView({ project, onBack }) {
 
     function renderPeaks(peaks) {
       peaksGrid.replaceChildren()
+      peaksGrid.classList.remove('is-entered')
+      peaksGrid.classList.add('enter')
+      requestAnimationFrame(() => peaksGrid.classList.add('is-entered'))
       if (!peaks) {
         const empty = document.createElement('div')
         empty.className = 'empty-state'
@@ -788,7 +806,9 @@ export function renderProjectDetailView({ project, onBack }) {
         `
         tbody.appendChild(tr)
       }
+      table.classList.add('enter')
       dailyHost.replaceChildren(table)
+      requestAnimationFrame(() => table.classList.add('is-entered'))
     }
 
     // -- RAM settings for this project ------------------------------------

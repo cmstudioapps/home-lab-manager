@@ -1,7 +1,23 @@
 // Project gallery card: visual identity, tech/port badges, a real
-// status pill (persisted field, defaults to "stopped"), and the three
-// functional actions for this stage (Abrir pasta / Editar / Remover).
-// No start/stop/restart controls — that's Stage 4.
+// status pill (persisted field, defaults to "stopped"), the three
+// functional actions for this stage (Abrir pasta / Editar / Remover),
+// and — the big usability win — inline run controls so starting or
+// stopping a project's server never requires opening the project
+// detail view first:
+//   - exactly one enabled command  -> a direct Iniciar/Parar primary
+//     button (toggles with current state) + a small Reiniciar icon
+//     button while running.
+//   - more than one enabled command -> a compact "Executar ▾" menu
+//     listing them, so the user can start any one without opening the
+//     project.
+//   - zero enabled commands -> no run control at all (no dead button),
+//     just a subtle hint on hover/focus pointing at "Editar".
+//
+// Commands + per-command live status are supplied by the caller
+// (projects-view.js already fetches `commands.list` + `processes.
+// listStatuses` for the whole gallery) — this module never performs
+// its own IPC call, so opening/closing many cards never multiplies
+// roundtrips.
 
 import { icon } from '../icons/icons.js'
 
@@ -11,16 +27,46 @@ const STATUS_LABEL = {
   error: 'Erro'
 }
 
+const PROCESS_STATUS_LABEL = {
+  stopped: 'Parado',
+  starting: 'Iniciando…',
+  running: 'Executando',
+  exited: 'Encerrado',
+  error: 'Erro'
+}
+
+function isRunningStatus(status) {
+  return status === 'running' || status === 'starting'
+}
+
 /**
  * @param {{
  *   project: { id:number, name:string, directory:string, icon:string|null, color:string|null, tech:string|null, port:number|null, status:string },
+ *   liveStatus?: string,
+ *   commands?: object[],
+ *   processStatusByCommand?: Map<number, string>,
  *   onOpen: (project) => void,
  *   onOpenFolder: (project) => void,
  *   onEdit: (project) => void,
- *   onDelete: (project) => void
+ *   onDelete: (project) => void,
+ *   onStartCommand?: (project, command, cardEl) => void,
+ *   onStopCommand?: (project, command, cardEl) => void,
+ *   onRestartCommand?: (project, command, cardEl) => void
  * }} options
  */
-export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, onEdit, onDelete }) {
+export function createProjectCard({
+  project,
+  liveStatus,
+  commands = [],
+  processStatusByCommand = new Map(),
+  onOpen,
+  onOpenFolder,
+  onEdit,
+  onDelete,
+  onStartCommand,
+  onStopCommand,
+  onRestartCommand
+}) {
   const el = document.createElement('div')
   el.className = 'card card--interactive project-card'
   el.dataset.projectId = String(project.id)
@@ -76,6 +122,44 @@ export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, o
 
   el.appendChild(meta)
 
+  // ---- Inline run controls -------------------------------------------
+  const enabledCommands = commands.filter((c) => c.enabled)
+
+  if (enabledCommands.length > 0) {
+    const runRow = document.createElement('div')
+    runRow.className = 'project-card__run'
+
+    if (enabledCommands.length === 1) {
+      const cmd = enabledCommands[0]
+      runRow.appendChild(
+        createSingleRunControl({
+          project,
+          cmd,
+          processStatusByCommand,
+          onStartCommand,
+          onStopCommand,
+          onRestartCommand,
+          cardEl: el
+        })
+      )
+    } else {
+      runRow.appendChild(
+        createRunMenu({
+          project,
+          commands: enabledCommands,
+          processStatusByCommand,
+          onStartCommand,
+          cardEl: el
+        })
+      )
+    }
+
+    el.appendChild(runRow)
+  } else {
+    el.classList.add('project-card--no-runnable')
+    el.title = 'Configure um comando para executar'
+  }
+
   const actions = document.createElement('div')
   actions.className = 'project-card__actions'
 
@@ -116,10 +200,180 @@ export function createProjectCard({ project, liveStatus, onOpen, onOpenFolder, o
   return el
 }
 
+/**
+ * Single-command case: a primary Iniciar/Parar toggle + a secondary
+ * Reiniciar icon button shown only while running. Gives immediate
+ * optimistic feedback (a transient "Iniciando…"/"Parando…" state) the
+ * instant the user clicks, rather than waiting for the real
+ * `processes:event`/listStatuses confirmation — setProjectCardRunState
+ * (called from projects-view.js once the live status refresh resolves)
+ * reconciles it with the real status afterwards.
+ */
+function createSingleRunControl({ project, cmd, processStatusByCommand, onStartCommand, onStopCommand, onRestartCommand, cardEl }) {
+  const wrap = document.createElement('div')
+  wrap.className = 'project-card__run-single'
+  wrap.dataset.commandId = String(cmd.id)
+
+  const procStatus = processStatusByCommand.get(cmd.id) ?? 'stopped'
+  const running = isRunningStatus(procStatus)
+
+  const toggleBtn = document.createElement('button')
+  toggleBtn.type = 'button'
+  toggleBtn.className = 'btn btn--primary project-card__run-toggle'
+  syncToggleButton(toggleBtn, procStatus)
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (toggleBtn.disabled) return
+    if (isRunningStatus(procStatus)) {
+      setProjectCardRunState(cardEl, cmd.id, 'stopping')
+      onStopCommand?.(project, cmd, cardEl)
+    } else {
+      setProjectCardRunState(cardEl, cmd.id, 'starting')
+      onStartCommand?.(project, cmd, cardEl)
+    }
+  })
+  wrap.appendChild(toggleBtn)
+
+  const restartBtn = document.createElement('button')
+  restartBtn.type = 'button'
+  restartBtn.className = 'icon-btn project-card__run-restart'
+  restartBtn.innerHTML = icon('refreshCw')
+  restartBtn.setAttribute('aria-label', 'Reiniciar')
+  restartBtn.title = 'Reiniciar'
+  restartBtn.hidden = !running
+  restartBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (restartBtn.disabled) return
+    setProjectCardRunState(cardEl, cmd.id, 'starting')
+    onRestartCommand?.(project, cmd, cardEl)
+  })
+  wrap.appendChild(restartBtn)
+
+  return wrap
+}
+
+function syncToggleButton(toggleBtn, procStatus) {
+  const running = isRunningStatus(procStatus)
+  const transient = procStatus === 'starting' || procStatus === 'stopping'
+  toggleBtn.disabled = transient
+  toggleBtn.classList.toggle('is-transient', transient)
+  const label = toggleBtn.querySelector('span') || document.createElement('span')
+  label.textContent =
+    procStatus === 'starting' ? 'Iniciando…' : procStatus === 'stopping' ? 'Parando…' : running ? 'Parar' : 'Iniciar'
+  toggleBtn.innerHTML = ''
+  const iconWrap = document.createElement('span')
+  iconWrap.className = 'project-card__run-toggle-icon'
+  iconWrap.innerHTML = running ? icon('stopCircle') : icon('play')
+  toggleBtn.appendChild(iconWrap)
+  toggleBtn.appendChild(label)
+  toggleBtn.classList.toggle('btn--primary', !running)
+  toggleBtn.classList.toggle('btn--secondary', running)
+}
+
+/**
+ * Multi-command case: compact "Executar ▾" control with a small menu
+ * listing every enabled command so the user can start any one directly
+ * from the card, without opening the project.
+ */
+function createRunMenu({ project, commands, processStatusByCommand, onStartCommand, cardEl }) {
+  const wrap = document.createElement('div')
+  wrap.className = 'project-card__run-menu'
+
+  const anyRunning = commands.some((c) => isRunningStatus(processStatusByCommand.get(c.id) ?? 'stopped'))
+
+  const trigger = document.createElement('button')
+  trigger.type = 'button'
+  trigger.className = 'btn btn--secondary project-card__run-menu-trigger'
+  trigger.innerHTML = `${icon(anyRunning ? 'stopCircle' : 'play')}<span>Executar</span>${icon('chevronDown')}`
+  trigger.setAttribute('aria-haspopup', 'true')
+  trigger.setAttribute('aria-expanded', 'false')
+  wrap.appendChild(trigger)
+
+  const menu = document.createElement('div')
+  menu.className = 'project-card__run-menu-list'
+  menu.hidden = true
+
+  for (const cmd of commands) {
+    const procStatus = processStatusByCommand.get(cmd.id) ?? 'stopped'
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = 'project-card__run-menu-item'
+    item.dataset.commandId = String(cmd.id)
+
+    const label = document.createElement('span')
+    label.className = 'project-card__run-menu-item-label'
+    label.textContent = cmd.label
+    item.appendChild(label)
+
+    const pill = document.createElement('span')
+    pill.className = `process-status process-status--${procStatus} project-card__run-menu-item-status`
+    pill.innerHTML = `<span class="process-status__dot"></span>${PROCESS_STATUS_LABEL[procStatus] ?? procStatus}`
+    item.appendChild(pill)
+
+    item.disabled = isRunningStatus(procStatus)
+    item.addEventListener('click', (e) => {
+      e.stopPropagation()
+      closeMenu()
+      if (item.disabled) return
+      setProjectCardRunState(cardEl, cmd.id, 'starting')
+      onStartCommand?.(project, cmd, cardEl)
+    })
+    menu.appendChild(item)
+  }
+
+  wrap.appendChild(menu)
+
+  function openMenu() {
+    menu.hidden = false
+    trigger.setAttribute('aria-expanded', 'true')
+    document.addEventListener('click', onDocClick, true)
+    document.addEventListener('keydown', onKeydown, true)
+  }
+
+  function closeMenu() {
+    menu.hidden = true
+    trigger.setAttribute('aria-expanded', 'false')
+    document.removeEventListener('click', onDocClick, true)
+    document.removeEventListener('keydown', onKeydown, true)
+  }
+
+  function onDocClick(e) {
+    if (!wrap.contains(e.target)) closeMenu()
+  }
+
+  function onKeydown(e) {
+    if (e.key === 'Escape') closeMenu()
+  }
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (menu.hidden) openMenu()
+    else closeMenu()
+  })
+
+  return wrap
+}
+
 // Atualiza a pill de status de um card ja renderizado (status ao vivo).
 export function setProjectCardStatus(cardEl, status) {
-  const pill = cardEl.querySelector(".project-status")
+  const pill = cardEl.querySelector('.project-status')
   if (!pill) return
   pill.className = `project-status project-status--${status}`
   pill.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[status] ?? status}`
+}
+
+/**
+ * Sets a transient optimistic run-state ('starting'/'stopping') on a
+ * card's single-command toggle immediately after a click, before the
+ * real confirmation arrives via `processes:event`/listStatuses. Safe to
+ * call with any commandId — no-ops if the card isn't currently showing
+ * that single-command control (e.g. the multi-command menu case, where
+ * the per-item status pill is simply re-rendered on the next refresh
+ * tick instead).
+ */
+export function setProjectCardRunState(cardEl, commandId, transientStatus) {
+  const single = cardEl.querySelector('.project-card__run-single')
+  if (!single || single.dataset.commandId !== String(commandId)) return
+  const toggleBtn = single.querySelector('.project-card__run-toggle')
+  if (toggleBtn) syncToggleButton(toggleBtn, transientStatus)
 }

@@ -54,6 +54,28 @@
   min-width: 0;
   overflow-y: auto;
   background: var(--color-bg);
+  scroll-behavior: smooth;
+  /* Enter transition applied when `.is-entered` is added on mount
+     (see app.js render). Starts slightly faded + lowered, settles in. */
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 190ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 190ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: opacity, transform;
+}
+
+.content.is-entered {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content {
+    scroll-behavior: auto;
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
 }
 
 /* Full-bleed variant for views (Terminal) that need their own flex

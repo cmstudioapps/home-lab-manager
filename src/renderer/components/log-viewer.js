@@ -15,6 +15,8 @@
 // only for history/search/reload, never for the live path.
 
 import { icon } from '../icons/icons.js'
+import { showToast } from './toast.js'
+import { confirmAction } from './confirm-dialog.js'
 
 const LINE_LIMIT_OPTIONS = [100, 200, 500, 1000]
 const DEFAULT_LIMIT = 200
@@ -239,7 +241,12 @@ export function createLogViewer({ commandId }) {
   loadOlderBtn.addEventListener('click', loadOlder)
 
   clearBtn.addEventListener('click', async () => {
-    const confirmed = window.confirm('Limpar o log deste comando? Isso apaga o histórico salvo em disco.')
+    const confirmed = await confirmAction({
+      title: 'Limpar log',
+      message: 'Limpar o log deste comando? Isso apaga o histórico salvo em disco.',
+      confirmLabel: 'Limpar',
+      danger: true
+    })
     if (!confirmed) return
     clearBtn.disabled = true
     try {
@@ -252,7 +259,7 @@ export function createLogViewer({ commandId }) {
       body.appendChild(empty)
     } catch (err) {
       console.error('logs:clear failed', err)
-      window.alert(`Falha ao limpar log: ${err.message}`)
+      showToast({ title: 'Falha ao limpar log', text: err.message, variant: 'warn' })
     } finally {
       clearBtn.disabled = false
     }

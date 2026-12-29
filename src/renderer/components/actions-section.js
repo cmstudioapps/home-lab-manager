@@ -14,6 +14,8 @@
 
 import { icon } from '../icons/icons.js'
 import { createButton } from './button.js'
+import { showToast } from './toast.js'
+import { confirmAction } from './confirm-dialog.js'
 
 const RUN_STATUS_LABEL = {
   idle: 'Ocioso',
@@ -381,7 +383,11 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     runBtn.disabled = isRunning
     runBtn.addEventListener('click', async () => {
       if (action.confirm) {
-        const confirmed = window.confirm(`Executar a ação "${action.name}"?\n\n${action.command} ${action.args.join(' ')}`)
+        const confirmed = await confirmAction({
+          title: 'Executar ação',
+          message: `Executar a ação "${action.name}"?\n\n${action.command} ${action.args.join(' ')}`,
+          confirmLabel: 'Executar'
+        })
         if (!confirmed) return
       }
       runBtn.disabled = true
@@ -390,7 +396,7 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
         await window.api.actions.run(action.id)
       } catch (err) {
         console.error('actions:run failed', err)
-        window.alert(`Falha ao executar: ${err.message}`)
+        showToast({ title: 'Falha ao executar', text: err.message, variant: 'warn' })
         runBtn.disabled = false
       }
     })
@@ -404,7 +410,7 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
         await window.api.actions.stop(action.id)
       } catch (err) {
         console.error('actions:stop failed', err)
-        window.alert(`Falha ao parar: ${err.message}`)
+        showToast({ title: 'Falha ao parar', text: err.message, variant: 'warn' })
         stopBtn.disabled = false
       }
     })
@@ -424,14 +430,19 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     deleteBtn.innerHTML = icon('trash')
     deleteBtn.setAttribute('aria-label', 'Excluir ação')
     deleteBtn.addEventListener('click', async () => {
-      const confirmed = window.confirm(`Excluir a ação "${action.name}"?`)
+      const confirmed = await confirmAction({
+        title: 'Excluir ação',
+        message: `Excluir a ação "${action.name}"?`,
+        confirmLabel: 'Excluir',
+        danger: true
+      })
       if (!confirmed) return
       try {
         await window.api.actions.delete(action.id)
         await refresh()
       } catch (err) {
         console.error('actions:delete failed', err)
-        window.alert(`Falha ao excluir: ${err.message}`)
+        showToast({ title: 'Falha ao excluir', text: err.message, variant: 'warn' })
       }
     })
     actionsRow.appendChild(deleteBtn)

@@ -1,0 +1,87 @@
+/* Custom title bar for the frameless window — slim, branded, replaces
+   the OS's generic chrome entirely. */
+
+html,
+body {
+  /* The frameless window has no native rounded corners; round the web
+     content itself so the window doesn't look like a sharp rectangle
+     against the desktop. */
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--color-bg-sidebar);
+  border-bottom: 1px solid var(--color-border);
+  -webkit-app-region: drag;
+}
+
+.titlebar__drag {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  padding-left: var(--space-4);
+  min-width: 0;
+}
+
+.titlebar__context {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titlebar__activity {
+  display: flex;
+  align-items: center;
+  padding-right: var(--space-2);
+  -webkit-app-region: no-drag;
+}
+
+.titlebar__controls {
+  display: flex;
+  -webkit-app-region: no-drag;
+}
+
+.titlebar__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 46px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.titlebar__btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+.titlebar__btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.titlebar__btn--close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+/* The app shell (sidebar + content) sits below the title bar instead of
+   filling the whole window. #app is now a flex column (titlebar +
+   app-shell), so this just takes the remaining space. */
+.app-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}

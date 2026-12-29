@@ -15,8 +15,17 @@
 
 import { icon } from '../icons/icons.js'
 import { createButton } from '../components/button.js'
-import { createProjectCard, setProjectCardStatus } from '../components/project-card.js'
+import { createProjectCard, setProjectCardRunState } from '../components/project-card.js'
 import { openProjectForm } from './project-form.js'
+import { showToast } from '../components/toast.js'
+import { confirmAction } from '../components/confirm-dialog.js'
+
+const STATUS_FILTERS = [
+  { value: 'all', label: 'Todos' },
+  { value: 'running', label: 'Executando' },
+  { value: 'stopped', label: 'Parado' },
+  { value: 'error', label: 'Erro' }
+]
 
 /**
  * @param {{
@@ -52,22 +61,103 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   dropzone.textContent = 'Arraste uma pasta de projeto aqui para adicioná-la'
   section.appendChild(dropzone)
 
+  // ---- Search + status filter bar --------------------------------------
+  const toolbar = document.createElement('div')
+  toolbar.className = 'projects-toolbar'
+
+  const searchWrap = document.createElement('div')
+  searchWrap.className = 'projects-search'
+  const searchInput = document.createElement('input')
+  searchInput.type = 'search'
+  searchInput.className = 'projects-search__input'
+  searchInput.placeholder = 'Buscar por nome, pasta ou tecnologia…'
+  searchInput.setAttribute('aria-label', 'Buscar projetos')
+  searchWrap.appendChild(searchInput)
+  toolbar.appendChild(searchWrap)
+
+  const chipsWrap = document.createElement('div')
+  chipsWrap.className = 'projects-filter-chips'
+  chipsWrap.setAttribute('role', 'group')
+  chipsWrap.setAttribute('aria-label', 'Filtrar por status')
+  let activeFilter = 'all'
+  const chipEls = STATUS_FILTERS.map(({ value, label }) => {
+    const chip = document.createElement('button')
+    chip.type = 'button'
+    chip.className = 'projects-filter-chip' + (value === activeFilter ? ' is-active' : '')
+    chip.textContent = label
+    chip.dataset.value = value
+    chip.setAttribute('aria-pressed', String(value === activeFilter))
+    chip.addEventListener('click', () => {
+      activeFilter = value
+      for (const c of chipEls) {
+        c.classList.toggle('is-active', c.dataset.value === value)
+        c.setAttribute('aria-pressed', String(c.dataset.value === value))
+      }
+      renderFilteredGrid()
+    })
+    chipsWrap.appendChild(chip)
+    return chip
+  })
+  toolbar.appendChild(chipsWrap)
+
+  section.appendChild(toolbar)
+
+  searchInput.addEventListener('input', () => renderFilteredGrid())
+
   const gridHost = document.createElement('div')
   const liveStatusByProject = new Map()
+  // Project id -> enabled project_commands rows for that project. Fed by
+  // refreshLiveStatuses (which already fetches commands.list per project
+  // to compute liveStatusByProject) so the inline run controls on each
+  // card never need a second IPC roundtrip, and don't re-fetch on every
+  // status refresh tick.
+  const commandsByProject = new Map()
+  // Command id -> latest live process status ('stopped'/'starting'/
+  // 'running'/'exited'/'error'), same vocabulary as commands-section.js.
+  const processStatusByCommand = new Map()
   let lastProjects = []
+  let hasLoadedOnce = false
   section.appendChild(gridHost)
 
+  function renderSkeleton() {
+    const grid = document.createElement('div')
+    grid.className = 'projects-grid'
+    for (let i = 0; i < 4; i++) {
+      const card = document.createElement('div')
+      card.className = 'card project-card-skeleton'
+      card.innerHTML = `
+        <div class="project-card-skeleton__top">
+          <div class="project-card-skeleton__icon shimmer"></div>
+          <div class="project-card-skeleton__lines">
+            <div class="project-card-skeleton__line shimmer" style="width:70%"></div>
+            <div class="project-card-skeleton__line shimmer" style="width:45%"></div>
+          </div>
+        </div>
+        <div class="project-card-skeleton__line shimmer" style="width:30%"></div>
+      `
+      grid.appendChild(card)
+    }
+    gridHost.replaceChildren(grid)
+  }
+
   async function refresh() {
-    gridHost.replaceChildren()
+    // Only show the skeleton on the very first load — subsequent
+    // refreshes (after add/edit/delete) resolve near-instantly against
+    // the local sqlite-backed store and a skeleton there would just
+    // flash/flicker rather than help.
+    if (!hasLoadedOnce) renderSkeleton()
     let projects = []
     try {
       projects = await window.api.projects.list()
     } catch (err) {
       console.error('projects:list failed', err)
     }
-      lastProjects = projects
+    lastProjects = projects
+    hasLoadedOnce = true
 
     if (projects.length === 0) {
+      toolbar.style.display = 'none'
+      gridHost.replaceChildren()
       const card = document.createElement('div')
       card.className = 'card'
       card.innerHTML = `
@@ -84,27 +174,89 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       return
     }
 
+    toolbar.style.display = ''
+    renderFilteredGrid()
+    void refreshLiveStatuses(projects)
+  }
+
+  function matchesSearch(project, query) {
+    if (!query) return true
+    const haystack = [project.name, project.directory, project.tech].filter(Boolean).join(' ').toLowerCase()
+    return haystack.includes(query)
+  }
+
+  function matchesFilter(project) {
+    if (activeFilter === 'all') return true
+    const status = liveStatusByProject.get(project.id) ?? project.status
+    return status === activeFilter
+  }
+
+  // Rebuilds the visible card grid from `lastProjects` against the
+  // current search text + status filter, without any IPC roundtrip —
+  // pure client-side filtering over data already in memory.
+  function renderFilteredGrid() {
+    if (lastProjects.length === 0) return
+
+    const query = searchInput.value.trim().toLowerCase()
+    const visible = lastProjects.filter((p) => matchesSearch(p, query) && matchesFilter(p))
+
+    gridHost.replaceChildren()
+
+    if (visible.length === 0) {
+      const card = document.createElement('div')
+      card.className = 'card'
+      card.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state__icon">${icon('projects')}</div>
+          <div class="empty-state__title">Nada encontrado</div>
+          <div class="empty-state__text">
+            Nenhum projeto corresponde à busca ou ao filtro selecionado.
+            Tente outro termo ou escolha "Todos".
+          </div>
+        </div>
+      `
+      gridHost.appendChild(card)
+      return
+    }
+
     const grid = document.createElement('div')
-    grid.className = 'projects-grid'
-    for (const project of projects) {
+    grid.className = 'projects-grid enter'
+    for (const project of visible) {
       grid.appendChild(
         createProjectCard({
           project,
-            liveStatus: liveStatusByProject.get(project.id),
+          liveStatus: liveStatusByProject.get(project.id),
+          commands: commandsByProject.get(project.id) ?? [],
+          processStatusByCommand,
           onOpen: onOpenProject,
           onOpenFolder: handleOpenFolder,
           onEdit: handleEdit,
-          onDelete: handleDelete
+          onDelete: handleDelete,
+          onStartCommand: handleStartCommand,
+          onStopCommand: handleStopCommand,
+          onRestartCommand: handleRestartCommand
         })
       )
     }
     gridHost.appendChild(grid)
-    void refreshLiveStatuses(projects)
+    requestAnimationFrame(() => grid.classList.add('is-entered'))
   }
 
   // Status de cada card derivado dos processos ao vivo (o campo
   // persistido project.status fica defasado e mostrava Parado com
-  // o comando executando). Atualiza as pills sem reconstruir a grade.
+  // o comando executando).
+  // Also the single fetch point for each project's command list — cached
+  // in `commandsByProject` so the inline run controls on every card can
+  // read from memory instead of triggering their own `commands.list`
+  // roundtrip per card, per refresh tick.
+  //
+  // Always fully re-renders the grid (via renderFilteredGrid) rather than
+  // patching just the status pill: the inline run controls need their
+  // toggle label/icon and menu item pills reconciled against the real
+  // per-command status too (e.g. clearing an optimistic "Iniciando…" once
+  // the confirmed status settles back to the same value it started at,
+  // as happens on restart), and the active search/filter may now
+  // include/exclude a card.
   async function refreshLiveStatuses(projects) {
     try {
       const [statuses, commandLists] = await Promise.all([
@@ -112,24 +264,68 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
         Promise.all(projects.map((p) => window.api.commands.list(p.id).catch(() => [])))
       ])
       const byCommand = new Map(statuses.map((s) => [s.commandId, s.status]))
+      processStatusByCommand.clear()
+      for (const [commandId, status] of byCommand) processStatusByCommand.set(commandId, status)
+
       projects.forEach((p, i) => {
+        commandsByProject.set(p.id, commandLists[i])
         const sts = commandLists[i].map((cmd) => byCommand.get(cmd.id))
         liveStatusByProject.set(p.id, sts.some((s) => s === "running" || s === "starting") ? "running" : sts.some((s) => s === "error") ? "error" : "stopped")
       })
-      for (const cardEl of gridHost.querySelectorAll(".project-card")) {
-        const status = liveStatusByProject.get(Number(cardEl.dataset.projectId))
-        if (status) setProjectCardStatus(cardEl, status)
-      }
+
+      renderFilteredGrid()
     } catch {
       // Mantem o exibido; proxima mudanca de processo tenta de novo.
     }
   }
 
+  async function handleStartCommand(project, cmd, cardEl) {
+    try {
+      await window.api.processes.start(cmd.id)
+    } catch (err) {
+      console.error('processes:start failed', err)
+      showToast({ title: `Falha ao iniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
+      setProjectCardRunState(cardEl, cmd.id, 'stopped')
+      void refreshLiveStatuses(lastProjects)
+    }
+  }
+
+  async function handleStopCommand(project, cmd, cardEl) {
+    try {
+      await window.api.processes.stop(cmd.id)
+    } catch (err) {
+      console.error('processes:stop failed', err)
+      showToast({ title: `Falha ao parar "${cmd.label}"`, text: err.message, variant: 'warn' })
+      setProjectCardRunState(cardEl, cmd.id, 'running')
+      void refreshLiveStatuses(lastProjects)
+    }
+  }
+
+  async function handleRestartCommand(project, cmd, cardEl) {
+    try {
+      await window.api.processes.restart(cmd.id)
+    } catch (err) {
+      console.error('processes:restart failed', err)
+      showToast({ title: `Falha ao reiniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
+      void refreshLiveStatuses(lastProjects)
+    }
+  }
+
   // Processo iniciou/parou com a lista aberta: atualiza na hora.
   const unsubscribeProcesses = window.api.processes.onEvent(() => {
-    if (!gridHost.isConnected) { unsubscribeProcesses(); return }
     void refreshLiveStatuses(lastProjects)
   })
+
+  // Views are swapped wholesale (no unmount hook in this app); detect our
+  // own removal from the DOM to unsubscribe proactively instead of
+  // relying on the next process event to notice we're stale (which could
+  // otherwise stack up a listener per visit to this route).
+  const teardownObserver = new MutationObserver(() => {
+    if (document.body.contains(section)) return
+    teardownObserver.disconnect()
+    unsubscribeProcesses()
+  })
+  teardownObserver.observe(document.getElementById('app'), { childList: true, subtree: true })
 
   async function handleOpenFolder(project) {
     try {
@@ -159,7 +355,12 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   }
 
   async function handleDelete(project) {
-    const confirmed = window.confirm(`Remover "${project.name}" da lista de projetos?\n\nIsso não apaga nenhum arquivo em disco.`)
+    const confirmed = await confirmAction({
+      title: 'Remover projeto',
+      message: `Remover "${project.name}" da lista de projetos?\n\nIsso não apaga nenhum arquivo em disco.`,
+      confirmLabel: 'Remover',
+      danger: true
+    })
     if (!confirmed) return
     try {
       await window.api.projects.delete(project.id)
@@ -167,7 +368,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       onChanged()
     } catch (err) {
       console.error('projects:delete failed', err)
-      window.alert(`Falha ao remover o projeto: ${err.message}`)
+      showToast({ title: 'Falha ao remover o projeto', text: err.message, variant: 'warn' })
     }
   }
 

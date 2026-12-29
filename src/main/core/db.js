@@ -233,6 +233,25 @@ const MIGRATIONS = [
       db.exec("CREATE TABLE IF NOT EXISTS url_monitors (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL, interval_seconds INTEGER NOT NULL DEFAULT 30, enabled INTEGER NOT NULL DEFAULT 1, last_status TEXT, last_checked_at TEXT, last_http_status INTEGER, last_response_ms INTEGER, last_error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
       db.exec("CREATE TABLE IF NOT EXISTS url_monitor_events (id INTEGER PRIMARY KEY AUTOINCREMENT, monitor_id INTEGER, status TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL)");
     }
+  },
+  {
+    // "Production mode": when on, a project's commands run from a
+    // frozen deploy snapshot (see modules/deploy/service.js) instead of
+    // the live, editable project directory — edits to the source folder
+    // never affect what's running until the user explicitly deploys.
+    // `production_db_source_path` optionally designates one of the
+    // project's own .db/.sqlite/.sqlite3 files (found via the existing
+    // data-file tree) as the database that gets its own frozen,
+    // WAL-safe snapshot on each deploy, separate from whatever the user
+    // is actively poking at in the SQLite explorer.
+    name: '009_production_mode',
+    up(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN production_mode INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN production_db_source_path TEXT;
+        ALTER TABLE projects ADD COLUMN last_deployed_at TEXT;
+      `)
+    }
   }
 ]
 

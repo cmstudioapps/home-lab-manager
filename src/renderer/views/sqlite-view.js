@@ -12,6 +12,7 @@ import { createButton } from '../components/button.js'
 import { createModal } from '../components/modal.js'
 import { createSqliteTable } from '../components/sqlite-table.js'
 import { showToast } from '../components/toast.js'
+import { confirmAction } from '../components/confirm-dialog.js'
 
 const PAGE_SIZE = 50
 
@@ -303,21 +304,25 @@ export function renderSqliteView(options = {}) {
 
     async function loadPage() {
       gridHost.replaceChildren()
-      gridHost.appendChild(buildLoadingHint())
+      gridHost.appendChild(buildGridSkeleton())
       try {
         const result = dataSearchTerm
           ? await window.api.sqlite.search(activeDbId, activeTable, dataSearchTerm, { limit: PAGE_SIZE, offset: dataOffset })
           : await window.api.sqlite.rows(activeDbId, activeTable, { limit: PAGE_SIZE, offset: dataOffset })
 
-        gridHost.replaceChildren(
-          createSqliteTable({
-            columns: result.columns,
-            rows: result.rows,
-            editable: !isViewTable,
-            onEditRow: (row) => openRowEditor(row),
-            onDeleteRow: (row) => handleDeleteRow(row)
-          })
-        )
+        const tableEl = createSqliteTable({
+          columns: result.columns,
+          rows: result.rows,
+          editable: !isViewTable,
+          onEditRow: (row) => openRowEditor(row),
+          onDeleteRow: (row) => handleDeleteRow(row)
+        })
+        // Fade/rise the freshly loaded grid in instead of popping it in
+        // — same reusable `.enter` utility used elsewhere for async
+        // content (see components.css).
+        tableEl.classList.add('enter')
+        gridHost.replaceChildren(tableEl)
+        requestAnimationFrame(() => tableEl.classList.add('is-entered'))
         renderPager(result.total)
       } catch (err) {
         gridHost.replaceChildren(buildErrorHint(err))
@@ -403,7 +408,12 @@ export function renderSqliteView(options = {}) {
     }
 
     async function handleDeleteRow(row) {
-      const confirmed = window.confirm('Excluir esta linha? Essa ação não pode ser desfeita.')
+      const confirmed = await confirmAction({
+        title: 'Excluir linha',
+        message: 'Excluir esta linha? Essa ação não pode ser desfeita.',
+        confirmLabel: 'Excluir',
+        danger: true
+      })
       if (!confirmed) return
       try {
         const schema = await ensureSchema()
@@ -627,6 +637,25 @@ export function renderSqliteView(options = {}) {
     el.className = 'sqlite-loading-hint'
     el.textContent = 'Carregando...'
     return el
+  }
+
+  // Minimal shimmer placeholder for the data grid while a page loads —
+  // same row/column proportions as the real table so swapping it out
+  // for actual data causes no layout shift.
+  function buildGridSkeleton() {
+    const wrap = document.createElement('div')
+    wrap.className = 'sqlite-table-wrap sqlite-grid-skeleton'
+    for (let r = 0; r < 6; r++) {
+      const row = document.createElement('div')
+      row.className = 'sqlite-grid-skeleton__row'
+      for (let c = 0; c < 4; c++) {
+        const cell = document.createElement('div')
+        cell.className = 'sqlite-grid-skeleton__cell shimmer'
+        row.appendChild(cell)
+      }
+      wrap.appendChild(row)
+    }
+    return wrap
   }
 
   function buildErrorHint(err) {

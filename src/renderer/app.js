@@ -11,6 +11,8 @@ import { renderProjectDetailView } from './views/project-detail-view.js'
 import { renderTerminalView } from './views/terminal-view.js'
 import { renderMonitorView } from './views/monitor-view.js'
 import { initGovernorController } from './governor-controller.js'
+import { initCommandPalette } from './components/command-palette.js'
+import { createTitlebar } from './components/titlebar.js'
 
 const ROUTES = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
@@ -52,6 +54,15 @@ async function openProjectDetail(project) {
 
 function backToProjectsGallery() {
   state.selectedProject = null
+  render()
+}
+
+/** Opens a project detail from anywhere (e.g. the command palette),
+ * switching to the Projetos route first so the detail actually shows. */
+function openProjectFromAnywhere(project) {
+  state.route = 'projects'
+  state.selectedProject = project
+  window.location.hash = '#/projects'
   render()
 }
 
@@ -97,6 +108,7 @@ function buildSidebar() {
   for (const route of ROUTES) {
     const btn = document.createElement('button')
     btn.type = 'button'
+    btn.dataset.route = route.id
     btn.className = 'nav-item' + (state.route === route.id ? ' is-active' : '')
     btn.innerHTML = `
       <span class="nav-item__icon">${icon(route.icon)}</span>
@@ -110,10 +122,37 @@ function buildSidebar() {
 
   const footer = document.createElement('div')
   footer.className = 'sidebar__footer'
-  footer.innerHTML = `<span class="status-pill"><span class="status-pill__dot"></span>v0.1.3</span>`
+  footer.innerHTML = `
+    <button type="button" class="running-pill" data-count="0" title="Projetos em execução">
+      <span class="running-pill__dot"></span>
+      <span class="running-pill__text">Nada em execução</span>
+    </button>
+    <span class="status-pill status-pill--muted">v0.1.3</span>
+  `
+  footer.querySelector('.running-pill').addEventListener('click', () => setRoute('projects'))
   sidebar.appendChild(footer)
 
   return sidebar
+}
+
+/** Refreshes the sidebar "N em execução" indicator from live process
+ * state, so the user always knows what's running without hunting. */
+async function refreshRunningIndicator() {
+  if (!sidebarEl) return
+  const pill = sidebarEl.querySelector('.running-pill')
+  if (!pill) return
+  let count = 0
+  try {
+    const statuses = await window.api.processes.listStatuses()
+    count = (statuses || []).filter((s) => s.status === 'running').length
+  } catch {
+    /* ignore — leave at previous value */
+    return
+  }
+  pill.dataset.count = String(count)
+  pill.classList.toggle('is-active', count > 0)
+  const text = pill.querySelector('.running-pill__text')
+  if (text) text.textContent = count === 0 ? 'Nada em execução' : `${count} em execução`
 }
 
 function buildContent() {
@@ -173,9 +212,63 @@ function buildContent() {
   return content
 }
 
+/** The sidebar and the custom title bar are built once and kept
+ * mounted; navigation only toggles the active nav item / refreshes the
+ * title bar's context label instead of rebuilding them. This stops the
+ * sidebar (and the brand icon) from flashing/reloading on every route
+ * change. */
+let sidebarEl = null
+let shellEl = null
+let titlebarCtl = null
+
+function updateSidebarActive() {
+  if (!sidebarEl) return
+  for (const btn of sidebarEl.querySelectorAll('.nav-item')) {
+    btn.classList.toggle('is-active', btn.dataset.route === state.route)
+  }
+}
+
+/** Current screen's label for the title bar's context text — the
+ * project name when inside a project's detail view, else the route's
+ * sidebar label. */
+function currentRouteLabel() {
+  if (state.route === 'projects' && state.selectedProject) return state.selectedProject.name
+  return ROUTES.find((r) => r.id === state.route)?.label ?? ''
+}
+
 function render() {
   const app = document.getElementById('app')
-  app.replaceChildren(buildSidebar(), buildContent())
+
+  if (!titlebarCtl) {
+    titlebarCtl = createTitlebar({ routeLabel: currentRouteLabel })
+    app.appendChild(titlebarCtl.element)
+  }
+  if (!shellEl) {
+    shellEl = document.createElement('div')
+    shellEl.className = 'app-shell'
+    app.appendChild(shellEl)
+  }
+  titlebarCtl.refreshContext()
+
+  if (!sidebarEl) {
+    sidebarEl = buildSidebar()
+    shellEl.appendChild(sidebarEl)
+  }
+  updateSidebarActive()
+
+  // Swap only the content area. Removing the old `.content` node from the
+  // DOM is what triggers each view's MutationObserver-based teardown
+  // (terminal PTYs, sqlite handles, live subscriptions), so order matters:
+  // build the new content first (which also runs the previous project
+  // detail's cleanup), then remove the old node, then mount + animate in.
+  const newContent = buildContent()
+  const oldContent = shellEl.querySelector('.content')
+  if (oldContent) oldContent.remove()
+  shellEl.appendChild(newContent)
+
+  // Subtle enter transition (fade + slight rise). CSS honors
+  // prefers-reduced-motion and simply shows it instantly there.
+  requestAnimationFrame(() => newContent.classList.add('is-entered'))
 }
 
 async function bootstrap() {
@@ -213,6 +306,19 @@ async function bootstrap() {
   // ask-mode permission dialog and the auto-mode/approved toast
   // regardless of which screen the user is currently looking at.
   initGovernorController()
+
+  // Global command palette (⌘K) + keyboard shortcuts, available on every
+  // screen. Lets the user navigate, open projects, and run commands/
+  // actions without hunting through the UI.
+  initCommandPalette({
+    routes: ROUTES,
+    setRoute,
+    openProject: openProjectFromAnywhere
+  })
+
+  // Keep the sidebar "em execução" indicator live.
+  refreshRunningIndicator()
+  window.api.processes.onEvent(() => refreshRunningIndicator())
 }
 
 bootstrap()

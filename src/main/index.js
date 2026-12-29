@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, Menu } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerHandlers } from './ipc/router.js'
@@ -45,14 +45,19 @@ async function createMainWindow() {
     show: false,
     backgroundColor: '#00000000',
     icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '../../build/icon.png'),
-    titleBarStyle: 'hiddenInset',
+    // Frameless: the renderer draws its own slim, branded title bar
+    // (styled with the same design tokens as the rest of the app)
+    // instead of the OS's generic chrome, which otherwise duplicates the
+    // sidebar's "Home Lab" brand mark and clashes with the app's
+    // minimalist identity. Window controls are reimplemented via IPC
+    // below (minimize/maximize/close) — see wireWindowControls().
+    frame: false,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
-    },
-    autoHideMenuBar: true,
+    }
   })
 
   mainWindow.once('ready-to-show', () => {
@@ -83,6 +88,36 @@ function wireNativeThemeBroadcast() {
       win.webContents.send('theme:changed', { resolved, mode: nativeTheme.themeSource })
     }
   })
+}
+
+/**
+ * Minimize/maximize/close for the custom in-renderer title bar (the
+ * window is `frame: false`, so there are no native OS buttons for
+ * these). Registered as plain `ipcMain.on` rather than through the
+ * `{ok,data}` registerHandlers envelope since these are fire-and-forget
+ * commands with no meaningful return value — the renderer learns the
+ * resulting maximized state from the `maximize`/`unmaximize` events
+ * wired below, not from the call's return.
+ */
+function wireWindowControls() {
+  ipcMain.on('window:minimize', () => mainWindow?.minimize())
+  ipcMain.on('window:toggleMaximize', () => {
+    if (!mainWindow) return
+    if (mainWindow.isMaximized()) mainWindow.unmaximize()
+    else mainWindow.maximize()
+  })
+  ipcMain.on('window:close', () => mainWindow?.close())
+  ipcMain.handle('window:isMaximized', () => mainWindow?.isMaximized() ?? false)
+}
+
+/** Broadcasts maximize/unmaximize so the custom title bar can swap its
+ * restore/maximize icon to match actual window state (including when
+ * the user double-clicks the title bar or uses an OS-level shortcut). */
+function wireMaximizeBroadcast() {
+  if (!mainWindow) return
+  const send = () => mainWindow?.webContents.send('window:maximizedChanged', mainWindow.isMaximized())
+  mainWindow.on('maximize', send)
+  mainWindow.on('unmaximize', send)
 }
 
 /**
@@ -193,6 +228,12 @@ function wireProjmonGovernorBroadcast() {
 }
 
 async function bootstrap() {
+  // No native application menu — the renderer draws its own title bar
+  // and every action the old File/Edit/View/Window/Help menu exposed
+  // (if any) lives in the app itself (command palette, Ajustes, etc).
+  // Also removes the Alt-key reveal that `autoHideMenuBar` still allowed.
+  Menu.setApplicationMenu(null)
+
   // Open + migrate the internal SQLite db before anything else touches
   // settings or projects.
   await initDb()
@@ -224,8 +265,10 @@ async function bootstrap() {
   wireProjmonSampleBroadcast()
   wireProjmonGovernorBroadcast()
   wireLogsAppender()
+  wireWindowControls()
 
   await createMainWindow()
+  wireMaximizeBroadcast()
 
   // Fire app-launch/boot automations and arm schedule timers only after
   // the window exists and every handler/broadcast is wired, so the

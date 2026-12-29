@@ -36,11 +36,29 @@ export function showToast({ title, text, variant = 'info', durationMs = 6000 }) 
 
   host.appendChild(el)
 
+  // Slide + fade in (mirrors the shell's `.content.is-entered`
+  // pattern): starts via the base `.toast` rule in components.css
+  // (opacity 0, translated), flips to `.is-entered` next frame so the
+  // transition actually plays instead of popping in instantly.
+  requestAnimationFrame(() => el.classList.add('is-entered'))
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
   let timer = null
+  let dismissed = false
   function dismiss() {
+    if (dismissed) return
+    dismissed = true
     if (timer) clearTimeout(timer)
+    el.classList.remove('is-entered')
     el.classList.add('toast--leaving')
-    setTimeout(() => el.remove(), 200)
+    if (reduceMotion) {
+      el.remove()
+      return
+    }
+    const finish = () => el.remove()
+    el.addEventListener('transitionend', finish, { once: true })
+    setTimeout(finish, 220)
   }
 
   closeBtn.addEventListener('click', dismiss)

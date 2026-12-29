@@ -28,6 +28,7 @@ import { icon } from '../icons/icons.js'
 import { createButton } from '../components/button.js'
 import { createLogViewer } from './log-viewer.js'
 import { showToast } from './toast.js'
+import { confirmAction } from './confirm-dialog.js'
 
 const PROCESS_STATUS_LABEL = {
   stopped: 'Parado',
@@ -793,7 +794,12 @@ export function createCommandsSection({ project }) {
     deleteBtn.innerHTML = icon('trash')
     deleteBtn.setAttribute('aria-label', 'Excluir comando')
     deleteBtn.addEventListener('click', async () => {
-      const confirmed = window.confirm(`Excluir o comando "${cmd.label}"?`)
+      const confirmed = await confirmAction({
+        title: 'Excluir comando',
+        message: `Excluir o comando "${cmd.label}"?`,
+        confirmLabel: 'Excluir',
+        danger: true
+      })
       if (!confirmed) return
       try {
         await window.api.commands.delete(cmd.id)

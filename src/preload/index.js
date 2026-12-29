@@ -277,6 +277,24 @@ const api = {
     setEnabled: (id, enabled) => ipcRenderer.invoke("monitors:setEnabled", { id, enabled }),
     delete: (id) => ipcRenderer.invoke("monitors:delete", { id }),
     checkNow: (id) => ipcRenderer.invoke("monitors:checkNow", { id })
+  },
+  window: {
+    // The window is frame:false — these back the custom in-renderer
+    // title bar's controls. Fire-and-forget (no return value needed);
+    // `onMaximizedChange` is how the bar learns the resulting state.
+    minimize: () => ipcRenderer.send('window:minimize'),
+    toggleMaximize: () => ipcRenderer.send('window:toggleMaximize'),
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    /**
+     * @param {(maximized: boolean) => void} callback
+     * @returns {() => void} unsubscribe function
+     */
+    onMaximizedChange: (callback) => {
+      const listener = (_event, maximized) => callback(maximized)
+      ipcRenderer.on('window:maximizedChanged', listener)
+      return () => ipcRenderer.removeListener('window:maximizedChanged', listener)
+    }
   }
 }
 

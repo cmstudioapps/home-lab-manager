@@ -16,6 +16,7 @@
 import { icon } from '../icons/icons.js'
 import { createButton } from './button.js'
 import { showToast } from './toast.js'
+import { confirmAction } from './confirm-dialog.js'
 
 const TRIGGER_LABEL = {
   'app-launch': 'Ao iniciar o app',
@@ -332,7 +333,12 @@ export function createAutomationsSection() {
     deleteBtn.innerHTML = icon('trash')
     deleteBtn.setAttribute('aria-label', 'Excluir automação')
     deleteBtn.addEventListener('click', async () => {
-      const confirmed = window.confirm(`Excluir a automação "${automation.name}"?`)
+      const confirmed = await confirmAction({
+        title: 'Excluir automação',
+        message: `Excluir a automação "${automation.name}"?`,
+        confirmLabel: 'Excluir',
+        danger: true
+      })
       if (!confirmed) return
       try {
         await window.api.automations.delete(automation.id)
