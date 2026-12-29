@@ -65,18 +65,20 @@ export function hasDeployment(projectId) {
 
 /**
  * @param {number} projectId
- * @returns {{ productionMode: boolean, productionDbSourcePath: string|null, lastDeployedAt: string|null }}
+ * @returns {{ productionMode: boolean, productionDbSourcePath: string|null, lastDeployedAt: string|null, deployIncludeJson: boolean, deployIncludeSqlite: boolean }}
  */
 export function getProjectDeploySettings(projectId) {
   const db = getDb()
   const row = db
-    .prepare('SELECT production_mode, production_db_source_path, last_deployed_at FROM projects WHERE id = ?')
+    .prepare('SELECT production_mode, production_db_source_path, last_deployed_at, deploy_include_json, deploy_include_sqlite FROM projects WHERE id = ?')
     .get(projectId)
   if (!row) throw new Error('Projeto não encontrado.')
   return {
     productionMode: Boolean(row.production_mode),
     productionDbSourcePath: row.production_db_source_path,
-    lastDeployedAt: row.last_deployed_at
+    lastDeployedAt: row.last_deployed_at,
+    deployIncludeJson: Boolean(row.deploy_include_json),
+    deployIncludeSqlite: Boolean(row.deploy_include_sqlite)
   }
 }
 
@@ -92,6 +94,32 @@ export function setProductionMode(projectId, enabled) {
   const result = db
     .prepare(
       `UPDATE projects SET production_mode = @enabled,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+    )
+    .run({ projectId, enabled: enabled ? 1 : 0 })
+  if (result.changes === 0) throw new Error('Projeto não encontrado.')
+  return getProjectDeploySettings(projectId)
+}
+
+/**
+ * Opt-ins for the deploy copy filter: by default JSON data files and
+ * SQLite databases are NOT brought into the deploy snapshot; the user
+ * has to explicitly accept each kind. The designated production db
+ * is unaffected — it always travels via the WAL-safe snapshot below.
+ */
+export function setDeployIncludeJson(projectId, enabled) {
+  return setDeployIncludeFlag(projectId, 'deploy_include_json', enabled)
+}
+
+export function setDeployIncludeSqlite(projectId, enabled) {
+  return setDeployIncludeFlag(projectId, 'deploy_include_sqlite', enabled)
+}
+
+function setDeployIncludeFlag(projectId, column, enabled) {
+  const db = getDb()
+  const result = db
+    .prepare(
+      `UPDATE projects SET ${column} = @enabled,
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
     )
     .run({ projectId, enabled: enabled ? 1 : 0 })
@@ -176,7 +204,7 @@ export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, 
 const FINGERPRINT_MAX_ENTRIES = 20000
 const SKIP_DIR_NAMES = new Set(['.git'])
 
-async function fingerprint(rootDir) {
+async function fingerprint(rootDir, settings) {
   let fileCount = 0
   let totalSize = 0
   let maxMtimeMs = 0
@@ -199,6 +227,7 @@ async function fingerprint(rootDir) {
         continue
       }
       if (entry.isFile()) {
+        if (settings && isDataFileExcluded(entry.name, settings)) continue
         try {
           const stat = await fs.stat(path.join(dir, entry.name))
           fileCount += 1
@@ -227,9 +256,10 @@ async function fingerprint(rootDir) {
 export async function hasPendingChanges(projectId) {
   if (!hasDeployment(projectId)) return { deployed: false, pending: false }
   const directory = getProjectDirectory(projectId)
+  const settings = getProjectDeploySettings(projectId)
   const [live, deployed] = await Promise.all([
-    fingerprint(directory),
-    fingerprint(currentSnapshotDir(projectId))
+    fingerprint(directory, settings),
+    fingerprint(currentSnapshotDir(projectId), settings)
   ])
   const pending =
     live.fileCount !== deployed.fileCount ||
@@ -238,15 +268,50 @@ export async function hasPendingChanges(projectId) {
   return { deployed: true, pending }
 }
 
+const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3']
+const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
+// Always copied even when JSON is not accepted: without these the
+// snapshot cannot run npm / resolve the project's own entry point.
+const ALWAYS_INCLUDED_JSON = new Set(['package.json', 'package-lock.json'])
+
 /**
- * Builds the `fs.cp` exclude filter: always skips `.git`; when a
- * production db is designated, also skips that file (and its WAL/SHM
- * sidecar files) so the generic folder copy doesn't race a raw byte
- * copy against the dedicated, WAL-safe `.backup()` step below.
+ * Is this file kept out of the deploy snapshot? Data files stay out
+ * by default: JSON and SQLite only travel when the user explicitly
+ * accepted that kind for this project. Shared by the copy filter and
+ * the pending-changes fingerprint, so excluded files never make a
+ * fresh deploy look "pending" forever.
+ * @param {string} fileName - base name of the file
+ * @param {{ deployIncludeJson: boolean, deployIncludeSqlite: boolean }} settings
+ */
+function isDataFileExcluded(fileName, settings) {
+  const lower = fileName.toLowerCase()
+  if (!settings.deployIncludeJson && lower.endsWith('.json') && !ALWAYS_INCLUDED_JSON.has(lower)) {
+    return true
+  }
+  if (!settings.deployIncludeSqlite) {
+    const base = SQLITE_SIDECAR_SUFFIXES.reduce(
+      (name, suffix) => (name.endsWith(suffix) ? name.slice(0, -suffix.length) : name),
+      lower
+    )
+    if (SQLITE_EXTENSIONS.some((ext) => base.endsWith(ext))) return true
+  }
+  return false
+}
+
+/**
+ * Builds the `fs.cp` exclude filter: always skips `.git`; skips JSON
+ * data files and SQLite databases unless the user accepted that kind
+ * for this project (package.json/package-lock.json always travel);
+ * when a production db is designated, also skips that file (and its
+ * WAL/SHM sidecar files) so the generic folder copy doesn't race a
+ * raw byte copy against the dedicated, WAL-safe `.backup()` step
+ * below — the designated db travels only via that snapshot, never
+ * via this generic copy, whatever the SQLite opt-in says.
  * @param {string} projectDirectory
  * @param {string|null} dbSourcePath
+ * @param {{ deployIncludeJson: boolean, deployIncludeSqlite: boolean }} settings
  */
-function buildCopyFilter(projectDirectory, dbSourcePath) {
+function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
   const excludedAbsolute = dbSourcePath
     ? new Set([dbSourcePath, `${dbSourcePath}-wal`, `${dbSourcePath}-shm`, `${dbSourcePath}-journal`])
     : null
@@ -256,6 +321,7 @@ function buildCopyFilter(projectDirectory, dbSourcePath) {
     const segments = relative.split(path.sep)
     if (segments.includes('.git')) return false
     if (excludedAbsolute && excludedAbsolute.has(src)) return false
+    if (isDataFileExcluded(path.basename(src), settings)) return false
     return true
   }
 }
@@ -308,7 +374,8 @@ async function snapshotProductionDb(projectId, projectDirectory, dbSourcePath) {
  */
 export async function deploy(projectId, { listProjectCommandStatuses }) {
   const directory = getProjectDirectory(projectId)
-  const { productionDbSourcePath } = getProjectDeploySettings(projectId)
+  const settings = getProjectDeploySettings(projectId)
+  const { productionDbSourcePath } = settings
 
   const runningStatuses = listProjectCommandStatuses(projectId)
   if (runningStatuses.some((s) => s === 'running' || s === 'starting')) {
@@ -326,7 +393,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
   await fs.rm(tmpDir, { recursive: true, force: true })
   await fs.cp(directory, tmpDir, {
     recursive: true,
-    filter: buildCopyFilter(directory, productionDbSourcePath)
+    filter: buildCopyFilter(directory, productionDbSourcePath, settings)
   })
 
   // Atomic-ish swap: rename current -> _previous, new tmp -> current,

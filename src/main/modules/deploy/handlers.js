@@ -30,6 +30,18 @@ export function buildDeployHandlers() {
       return deployService.setProductionMode(projectId, enabled)
     },
 
+    'deploy:setIncludeJson': async (_event, projectId, enabled) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertBoolean(enabled, 'enabled')
+      return deployService.setDeployIncludeJson(projectId, enabled)
+    },
+
+    'deploy:setIncludeSqlite': async (_event, projectId, enabled) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertBoolean(enabled, 'enabled')
+      return deployService.setDeployIncludeSqlite(projectId, enabled)
+    },
+
     'deploy:setProductionDbSource': async (_event, projectId, dbPath) => {
       assertPositiveInteger(projectId, 'projectId')
       assertOptionalString(dbPath, 'dbPath')

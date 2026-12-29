@@ -252,6 +252,20 @@ const MIGRATIONS = [
         ALTER TABLE projects ADD COLUMN last_deployed_at TEXT;
       `)
     }
+  },
+  {
+    // Deploy copy filter opt-ins: by default a deploy does NOT bring
+    // the project's JSON data files or SQLite databases into the
+    // snapshot (data stays out unless the user explicitly accepts
+    // it). package.json/package-lock.json are always copied — without
+    // them the snapshot cannot run npm at all.
+    name: '010_deploy_include_data_files',
+    up(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN deploy_include_json INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN deploy_include_sqlite INTEGER NOT NULL DEFAULT 0;
+      `)
+    }
   }
 ]
 
