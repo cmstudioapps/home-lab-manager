@@ -47,7 +47,6 @@ export function buildHandlers() {
     'ux:get': async () => getUxSettings(),
 
     'ux:set': async (_event, patch) => {
-      if (patch?.advancedMode !== undefined) assertBoolean(patch.advancedMode, 'advancedMode')
       if (patch?.watchdogEnabled !== undefined) assertBoolean(patch.watchdogEnabled, 'watchdogEnabled')
       return setUxSettings(patch ?? {})
     },

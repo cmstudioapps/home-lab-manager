@@ -117,15 +117,10 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
 
   section.appendChild(card)
 
-  // UX simples: modo avançado + religar sozinho (watchdog)
+  // UX simples: religar sozinho (watchdog)
   const uxCard = document.createElement('div')
   uxCard.className = 'card'
   const uxRows = [
-    {
-      key: 'advancedMode',
-      label: 'Modo avançado',
-      hint: 'Mostra Terminal, Bancos de dados e Arquivos JSON. Desligado, a tela fica só com projetos, comandos e logs.'
-    },
     {
       key: 'watchdogEnabled',
       label: 'Religar sozinho se cair',

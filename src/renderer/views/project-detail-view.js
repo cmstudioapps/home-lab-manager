@@ -123,7 +123,7 @@ let teardownPreviousHeavyTabs = null
 /**
  * @param {{ project: object, onBack: () => void }} options
  */
-export function renderProjectDetailView({ project, onBack, advancedMode = false }) {
+export function renderProjectDetailView({ project, onBack }) {
   if (unsubscribePreviousLiveSummary) {
     unsubscribePreviousLiveSummary()
     unsubscribePreviousLiveSummary = null
@@ -213,10 +213,6 @@ export function renderProjectDetailView({ project, onBack, advancedMode = false 
   function renderTabBar() {
     tabBar.replaceChildren()
     for (const tab of TABS) {
-      // Terminal/JSON/SQLite existem pra investigar por dentro; sem
-      // modo avançado eles só poluem a tela de quem só quer ligar o
-      // servidor. Escondidos, não removidos: Ajustes traz de volta.
-      if (!advancedMode && [TAB_IDS.SQLITE, TAB_IDS.JSON, TAB_IDS.TERMINAL].includes(tab.id)) continue
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'detail-tab' + (tab.id === activeTabId ? ' is-active' : '')
