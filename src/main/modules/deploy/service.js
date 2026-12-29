@@ -50,6 +50,141 @@ function dbDeployDir(projectId) {
   return path.join(projectDeployDir(projectId), 'db')
 }
 
+// ---------------------------------------------------------------------
+// Deploy history / rollback
+//
+// Every deploy keeps the snapshot it replaced under
+// deployments/<id>/history/<snapshotId>/snapshot, with a meta.json
+// beside it (outside the snapshot, so it never pollutes the frozen
+// code or the pending-changes fingerprint). The designated production
+// db snapshot lives INSIDE each code snapshot at its project-relative
+// path, so rolling back restores code and db from the same moment.
+// Rollback itself moves the current snapshot into history first, so
+// even the state you rolled away from (including db writes made since
+// that deploy) stays recoverable by rolling forward again.
+// ---------------------------------------------------------------------
+
+/** How many previous snapshots to keep per project. */
+const HISTORY_LIMIT = 5
+
+function historyRootDir(projectId) {
+  return path.join(projectDeployDir(projectId), 'history')
+}
+
+function historyEntryDir(projectId, snapshotId) {
+  return path.join(historyRootDir(projectId), snapshotId)
+}
+
+function currentMetaPath(projectId) {
+  return path.join(projectDeployDir(projectId), 'current-meta.json')
+}
+
+function newSnapshotId() {
+  return new Date().toISOString().replace(/[:.]/g, '-')
+}
+
+async function writeMeta(filePath, meta) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true })
+  await fs.writeFile(filePath, JSON.stringify(meta, null, 2))
+}
+
+function readMetaSync(filePath) {
+  try {
+    return JSON.parse(fsSync.readFileSync(filePath, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** Previous snapshots, newest first. */
+export async function listHistory(projectId) {
+  let entries
+  try {
+    entries = await fs.readdir(historyRootDir(projectId), { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const metas = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const meta = readMetaSync(path.join(historyEntryDir(projectId, entry.name), 'meta.json'))
+    metas.push(meta || { id: entry.name, deployedAt: null, hasProductionDb: false })
+  }
+  return metas.sort((a, b) => String(b.id).localeCompare(String(a.id)))
+}
+
+async function pruneHistory(projectId) {
+  const metas = await listHistory(projectId)
+  for (const meta of metas.slice(HISTORY_LIMIT)) {
+    await fs.rm(historyEntryDir(projectId, meta.id), { recursive: true, force: true })
+  }
+}
+
+/**
+ * Moves the current snapshot (if any) into history under its own meta,
+ * so the state being replaced is never destroyed by deploy/rollback.
+ */
+async function archiveCurrent(projectId) {
+  const currentDir = currentSnapshotDir(projectId)
+  if (!fsSync.existsSync(currentDir)) return null
+  const meta = readMetaSync(currentMetaPath(projectId)) || {
+    id: newSnapshotId(),
+    deployedAt: null,
+    hasProductionDb: false
+  }
+  const entryDir = historyEntryDir(projectId, meta.id)
+  await fs.rm(entryDir, { recursive: true, force: true })
+  await fs.mkdir(entryDir, { recursive: true })
+  await fs.rename(currentDir, path.join(entryDir, 'snapshot'))
+  await writeMeta(path.join(entryDir, 'meta.json'), meta)
+  return meta
+}
+
+function assertNotRunning(listProjectCommandStatuses, projectId, action) {
+  const runningStatuses = listProjectCommandStatuses(projectId)
+  if (runningStatuses.some((s) => s === 'running' || s === 'starting')) {
+    throw new Error(
+      `Pare o servidor antes de ${action} — assim nada é trocado com ele no ar.`
+    )
+  }
+}
+
+/**
+ * Rolls back to a previous snapshot (the newest in history when no
+ * snapshotId is given): current goes to history first (reversible),
+ * then the chosen snapshot becomes current with the same rename swap
+ * deploy uses. Code and its designated-db snapshot travel together.
+ * Refused while commands run, exactly like deploy.
+ */
+export async function rollback(projectId, snapshotId, { listProjectCommandStatuses }) {
+  assertNotRunning(listProjectCommandStatuses, projectId, 'voltar no tempo')
+  const history = await listHistory(projectId)
+  if (history.length === 0) {
+    throw new Error('Ainda não tem versão anterior pra voltar. Aplique alterações pelo menos duas vezes.')
+  }
+  const target = snapshotId ? history.find((m) => m.id === snapshotId) : history[0]
+  if (!target) throw new Error('Versão anterior não encontrada.')
+  if (!/^[0-9A-Za-z-]+$/.test(target.id)) throw new Error('Versão anterior inválida.')
+
+  const entryDir = historyEntryDir(projectId, target.id)
+  const targetSnapshot = path.join(entryDir, 'snapshot')
+  if (!fsSync.existsSync(targetSnapshot)) throw new Error('Versão anterior não encontrada.')
+
+  await archiveCurrent(projectId)
+  await fs.rename(targetSnapshot, currentSnapshotDir(projectId))
+  await fs.rm(entryDir, { recursive: true, force: true })
+  await writeMeta(currentMetaPath(projectId), target)
+  await pruneHistory(projectId)
+
+  const db = getDb()
+  db.prepare(
+    `UPDATE projects SET last_deployed_at = @deployedAt,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+  ).run({ projectId, deployedAt: target.deployedAt })
+
+  return { ...getProjectDeploySettings(projectId), rolledBackTo: target }
+}
+
 export function hasDeployment(projectId) {
   try {
     return fsSync.statSync(currentSnapshotDir(projectId)).isDirectory()
@@ -330,22 +465,17 @@ function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
  * Takes a WAL-safe snapshot of the designated production database (if
  * any) into the deploy folder, at the same relative path it has inside
  * the project directory — so the deployed code's own relative path to
- * its database file keeps resolving correctly. Rotates the previous
- * production db to a single `.previous` backup first (a minimal safety
- * net; full history is left to the user's own "Exportar" action).
- * @param {number} projectId
+ * its database file keeps resolving correctly. Written into the new
+ * snapshot BEFORE the swap, so code and db change together or not at
+ * all; the previous snapshot (with its db) is kept in history.
+ * @param {string} snapshotDir
  * @param {string} projectDirectory
  * @param {string} dbSourcePath
  */
-async function snapshotProductionDb(projectId, projectDirectory, dbSourcePath) {
+async function snapshotProductionDb(snapshotDir, projectDirectory, dbSourcePath) {
   const relative = path.relative(projectDirectory, dbSourcePath)
-  const destPath = path.join(currentSnapshotDir(projectId), relative)
+  const destPath = path.join(snapshotDir, relative)
   await fs.mkdir(path.dirname(destPath), { recursive: true })
-
-  if (fsSync.existsSync(destPath)) {
-    await fs.rm(`${destPath}.previous`, { force: true })
-    await fs.rename(destPath, `${destPath}.previous`)
-  }
 
   // better-sqlite3's .backup() is WAL-aware and produces a consistent
   // snapshot even if the live file is mid-write — a plain fs.copyFile
@@ -377,16 +507,10 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
   const settings = getProjectDeploySettings(projectId)
   const { productionDbSourcePath } = settings
 
-  const runningStatuses = listProjectCommandStatuses(projectId)
-  if (runningStatuses.some((s) => s === 'running' || s === 'starting')) {
-    throw new Error(
-      'Pare o servidor antes de aplicar as alterações — assim nada é trocado com ele no ar.'
-    )
-  }
+  assertNotRunning(listProjectCommandStatuses, projectId, 'aplicar as alterações')
 
   const rootDir = projectDeployDir(projectId)
   const tmpDir = path.join(rootDir, `_tmp-${Date.now()}`)
-  const oldDir = path.join(rootDir, '_previous')
   const currentDir = currentSnapshotDir(projectId)
 
   await fs.mkdir(rootDir, { recursive: true })
@@ -396,25 +520,33 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     filter: buildCopyFilter(directory, productionDbSourcePath, settings)
   })
 
-  // Atomic-ish swap: rename current -> _previous, new tmp -> current,
-  // then best-effort remove _previous. Minimizes the window where
-  // `current` doesn't exist to the gap between two renames.
-  await fs.rm(oldDir, { recursive: true, force: true })
-  if (fsSync.existsSync(currentDir)) {
-    await fs.rename(currentDir, oldDir)
-  }
-  await fs.rename(tmpDir, currentDir)
-  await fs.rm(oldDir, { recursive: true, force: true })
-
+  // Db snapshot goes into the NEW snapshot before the swap: if it
+  // fails, current stays untouched instead of new code without db.
   if (productionDbSourcePath) {
-    await snapshotProductionDb(projectId, directory, productionDbSourcePath)
+    await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
   }
+
+  const meta = {
+    id: newSnapshotId(),
+    deployedAt: new Date().toISOString(),
+    hasProductionDb: Boolean(productionDbSourcePath),
+    productionDbRelativePath: productionDbSourcePath
+      ? path.relative(directory, productionDbSourcePath)
+      : null
+  }
+
+  // Atomic-ish swap: current -> history (kept for rollback, last
+  // HISTORY_LIMIT), new tmp -> current.
+  await archiveCurrent(projectId)
+  await fs.rename(tmpDir, currentDir)
+  await writeMeta(currentMetaPath(projectId), meta)
+  await pruneHistory(projectId)
 
   const db = getDb()
   db.prepare(
-    `UPDATE projects SET last_deployed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
-       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`
-  ).run(projectId)
+    `UPDATE projects SET last_deployed_at = @deployedAt,
+       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+  ).run({ projectId, deployedAt: meta.deployedAt })
 
   return getProjectDeploySettings(projectId)
 }

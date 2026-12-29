@@ -58,6 +58,17 @@ export function buildDeployHandlers() {
       return deployService.deploy(projectId, { listProjectCommandStatuses })
     },
 
+    'deploy:listHistory': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      return deployService.listHistory(projectId)
+    },
+
+    'deploy:rollback': async (_event, projectId, snapshotId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertOptionalString(snapshotId, 'snapshotId')
+      return deployService.rollback(projectId, snapshotId ?? null, { listProjectCommandStatuses })
+    },
+
     'deploy:exportFolder': async (event, projectId, projectName) => {
       assertPositiveInteger(projectId, 'projectId')
       assertOptionalString(projectName, 'projectName')
