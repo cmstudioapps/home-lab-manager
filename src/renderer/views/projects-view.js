@@ -115,6 +115,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   // Command id -> latest live process status ('stopped'/'starting'/
   // 'running'/'exited'/'error'), same vocabulary as commands-section.js.
   const processStatusByCommand = new Map()
+  const processInfoByCommand = new Map()
   let lastProjects = []
   let hasLoadedOnce = false
   section.appendChild(gridHost)
@@ -228,13 +229,16 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
           liveStatus: liveStatusByProject.get(project.id),
           commands: commandsByProject.get(project.id) ?? [],
           processStatusByCommand,
+          processInfoByCommand,
           onOpen: onOpenProject,
           onOpenFolder: handleOpenFolder,
           onEdit: handleEdit,
           onDelete: handleDelete,
           onStartCommand: handleStartCommand,
           onStopCommand: handleStopCommand,
-          onRestartCommand: handleRestartCommand
+          onRestartCommand: handleRestartCommand,
+          onStartAllCommands: handleStartAllCommands,
+          onStopAllCommands: handleStopAllCommands
         })
       )
     }
@@ -266,6 +270,8 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       const byCommand = new Map(statuses.map((s) => [s.commandId, s.status]))
       processStatusByCommand.clear()
       for (const [commandId, status] of byCommand) processStatusByCommand.set(commandId, status)
+      processInfoByCommand.clear()
+      for (const info of statuses) processInfoByCommand.set(info.commandId, info)
 
       projects.forEach((p, i) => {
         commandsByProject.set(p.id, commandLists[i])
@@ -309,6 +315,24 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       showToast({ title: `Falha ao reiniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
       void refreshLiveStatuses(lastProjects)
     }
+  }
+
+  async function handleStartAllCommands(project, commands) {
+    for (const cmd of commands) {
+      try { await window.api.processes.start(cmd.id) } catch (err) {
+        showToast({ title: `Falha ao iniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
+      }
+    }
+    void refreshLiveStatuses(lastProjects)
+  }
+
+  async function handleStopAllCommands(project, commands) {
+    for (const cmd of commands) {
+      try { await window.api.processes.stop(cmd.id) } catch (err) {
+        showToast({ title: `Falha ao parar "${cmd.label}"`, text: err.message, variant: 'warn' })
+      }
+    }
+    void refreshLiveStatuses(lastProjects)
   }
 
   // Processo iniciou/parou com a lista aberta: atualiza na hora.

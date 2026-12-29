@@ -11,7 +11,7 @@ import { showToast } from '../components/toast.js'
  * @param {{ themeState: { mode: string, resolved: string }, onThemeSelect: (mode: string) => void }} options
  * @returns {{ element: HTMLElement, themeToggleEl: ReturnType<typeof createThemeToggle> }}
  */
-export function renderSettingsView({ themeState, onThemeSelect }) {
+export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
   const section = document.createElement('section')
 
   const header = document.createElement('div')
@@ -116,6 +116,65 @@ export function renderSettingsView({ themeState, onThemeSelect }) {
   card.appendChild(statusRow)
 
   section.appendChild(card)
+
+  // UX simples: modo avançado + religar sozinho (watchdog)
+  const uxCard = document.createElement('div')
+  uxCard.className = 'card'
+  const uxRows = [
+    {
+      key: 'advancedMode',
+      label: 'Modo avançado',
+      hint: 'Mostra Terminal, Bancos de dados e Arquivos JSON. Desligado, a tela fica só com projetos, comandos e logs.'
+    },
+    {
+      key: 'watchdogEnabled',
+      label: 'Religar sozinho se cair',
+      hint: 'Se um servidor cair sozinho, o Home Lab tenta religar (3 tentativas) e avisa você.'
+    }
+  ]
+  const uxInputs = {}
+  for (const { key, label, hint } of uxRows) {
+    const r = document.createElement('div')
+    r.className = 'settings-row'
+    const lw = document.createElement('div')
+    lw.innerHTML = `<div class="settings-row__label">${label}</div><div class="settings-row__hint">${hint}</div>`
+    r.appendChild(lw)
+    const toggle = document.createElement('label')
+    toggle.className = 'switch'
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.disabled = true
+    input.setAttribute('aria-label', label)
+    toggle.appendChild(input)
+    const slider = document.createElement('span')
+    slider.className = 'switch__slider'
+    toggle.appendChild(slider)
+    r.appendChild(toggle)
+    uxCard.appendChild(r)
+    uxInputs[key] = input
+    input.addEventListener('change', async () => {
+      input.disabled = true
+      try {
+        const ux = await window.api.ux.set({ [key]: input.checked })
+        input.checked = ux[key]
+        onUxChanged?.(ux)
+      } catch (err) {
+        input.checked = !input.checked
+        showToast({ title: 'Não foi possível alterar essa opção', text: err?.message || 'Tente novamente.', variant: 'warn' })
+      } finally {
+        input.disabled = false
+      }
+    })
+  }
+  window.api.ux.get().then((ux) => {
+    for (const { key } of uxRows) {
+      uxInputs[key].checked = ux[key]
+      uxInputs[key].disabled = false
+    }
+  }).catch(() => {
+    for (const { key } of uxRows) uxInputs[key].disabled = false
+  })
+  section.appendChild(uxCard)
 
   // Automações — right below the autostart toggle on purpose: the
   // `boot` trigger type explicitly depends on "Abrir ao iniciar o

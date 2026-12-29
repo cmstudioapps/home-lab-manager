@@ -39,12 +39,38 @@ function isRunningStatus(status) {
   return status === 'running' || status === 'starting'
 }
 
+function hora(iso) {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+}
+
+/**
+ * Plain-language state sentence for the card, so nobody has to decode
+ * status pills: "No ar desde 07:02", "Parado", "Caiu às 07:15".
+ * Derived from the enabled commands' live process info.
+ */
+export function fraseDeEstado(commands, processInfoByCommand) {
+  const infos = commands.filter((c) => c.enabled).map((c) => processInfoByCommand.get(c.id)).filter(Boolean)
+  const running = infos.filter((i) => isRunningStatus(i.status))
+  if (running.length > 0) {
+    const desde = hora(running.map((i) => i.startedAt).filter(Boolean).sort()[0])
+    return desde ? `No ar desde ${desde}` : 'No ar'
+  }
+  const caiu = infos.find((i) => i.unexpectedExit && i.exitedAt)
+  if (caiu) return `Caiu às ${hora(caiu.exitedAt)}`
+  if (infos.some((i) => i.status === 'error')) return 'Com erro — abra o projeto para ver'
+  return 'Parado'
+}
+
 /**
  * @param {{
  *   project: { id:number, name:string, directory:string, icon:string|null, color:string|null, tech:string|null, port:number|null, status:string },
  *   liveStatus?: string,
  *   commands?: object[],
  *   processStatusByCommand?: Map<number, string>,
+ *   processInfoByCommand?: Map<number, object>,
  *   onOpen: (project) => void,
  *   onOpenFolder: (project) => void,
  *   onEdit: (project) => void,
@@ -59,13 +85,16 @@ export function createProjectCard({
   liveStatus,
   commands = [],
   processStatusByCommand = new Map(),
+  processInfoByCommand = new Map(),
   onOpen,
   onOpenFolder,
   onEdit,
   onDelete,
   onStartCommand,
   onStopCommand,
-  onRestartCommand
+  onRestartCommand,
+  onStartAllCommands,
+  onStopAllCommands
 }) {
   const el = document.createElement('div')
   el.className = 'card card--interactive project-card'
@@ -122,6 +151,11 @@ export function createProjectCard({
 
   el.appendChild(meta)
 
+  const frase = document.createElement('div')
+  frase.className = 'project-card__frase'
+  frase.textContent = fraseDeEstado(commands, processInfoByCommand)
+  el.appendChild(frase)
+
   // ---- Inline run controls -------------------------------------------
   const enabledCommands = commands.filter((c) => c.enabled)
 
@@ -149,6 +183,8 @@ export function createProjectCard({
           commands: enabledCommands,
           processStatusByCommand,
           onStartCommand,
+          onStartAllCommands,
+          onStopAllCommands,
           cardEl: el
         })
       )
@@ -275,16 +311,32 @@ function syncToggleButton(toggleBtn, procStatus) {
  * listing every enabled command so the user can start any one directly
  * from the card, without opening the project.
  */
-function createRunMenu({ project, commands, processStatusByCommand, onStartCommand, cardEl }) {
+function createRunMenu({ project, commands, processStatusByCommand, onStartCommand, onStartAllCommands, onStopAllCommands, cardEl }) {
   const wrap = document.createElement('div')
   wrap.className = 'project-card__run-menu'
 
   const anyRunning = commands.some((c) => isRunningStatus(processStatusByCommand.get(c.id) ?? 'stopped'))
 
+  // Big primary toggle, same as the single-command card: with several
+  // enabled commands the least surprising reading of "Iniciar" on the
+  // project is starting the project's enabled commands (they are
+  // enabled because the user wants them running), and "Parar" stops
+  // them all. The menu below stays for starting just one.
+  const toggleAll = document.createElement('button')
+  toggleAll.type = 'button'
+  toggleAll.className = `btn ${anyRunning ? 'btn--secondary' : 'btn--primary'} project-card__run-toggle`
+  toggleAll.innerHTML = `${icon(anyRunning ? 'stopCircle' : 'play')}<span>${anyRunning ? 'Parar' : 'Iniciar'}</span>`
+  toggleAll.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (anyRunning) onStopAllCommands?.(project, commands, cardEl)
+    else onStartAllCommands?.(project, commands, cardEl)
+  })
+  wrap.appendChild(toggleAll)
+
   const trigger = document.createElement('button')
   trigger.type = 'button'
-  trigger.className = 'btn btn--secondary project-card__run-menu-trigger'
-  trigger.innerHTML = `${icon(anyRunning ? 'stopCircle' : 'play')}<span>Executar</span>${icon('chevronDown')}`
+  trigger.className = 'btn btn--ghost project-card__run-menu-trigger'
+  trigger.innerHTML = `<span>Um só</span>${icon('chevronDown')}`
   trigger.setAttribute('aria-haspopup', 'true')
   trigger.setAttribute('aria-expanded', 'false')
   wrap.appendChild(trigger)

@@ -32,6 +32,10 @@ const api = {
     getLoginItem: () => invoke('app:getLoginItem'),
     setLoginItem: (enabled) => invoke('app:setLoginItem', enabled)
   },
+  ux: {
+    get: () => invoke('ux:get'),
+    set: (patch) => invoke('ux:set', patch)
+  },
   theme: {
     get: () => invoke('theme:get'),
     set: (mode) => invoke('theme:set', mode),

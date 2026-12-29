@@ -33,6 +33,7 @@ import { spawn } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import * as commandsService from '../projects/commands-service.js'
+import { getUxSettings } from '../../core/config.js'
 
 /** Ring-buffer cap (lines) kept per command for late subscribers. */
 const OUTPUT_BUFFER_CAP = 500
@@ -44,6 +45,58 @@ const STOP_GRACE_MS = 5000
 
 /** @type {Map<number, ProcessEntry>} commandId -> running/last-known process info */
 const registry = new Map()
+
+// Watchdog (2026-12-29): a command that exits on its own (not via Parar)
+// is restarted with backoff — 5s, 15s, 45s — up to 3 attempts, then it
+// stays down and the user is told. Attempts reset after the command
+// stays up for a minute, and any manual start/stop cancels a pending
+// restart. Global on/off lives in Ajustes (ux.watchdogEnabled).
+const WATCHDOG_DELAYS_MS = [5000, 15000, 45000]
+const WATCHDOG_STABLE_MS = 60000
+const watchdog = new Map() // commandId -> { attempts, timer, stableTimer }
+let quitting = false
+
+function watchdogState(commandId) {
+  if (!watchdog.has(commandId)) watchdog.set(commandId, { attempts: 0, timer: null, stableTimer: null })
+  return watchdog.get(commandId)
+}
+
+function cancelWatchdogRestart(commandId) {
+  const w = watchdog.get(commandId)
+  if (w?.timer) { clearTimeout(w.timer); w.timer = null }
+}
+
+function scheduleWatchdogRestart(commandId) {
+  if (quitting) return
+  let enabled = true
+  try { enabled = getUxSettings().watchdogEnabled } catch { /* db not ready: default on */ }
+  if (!enabled) return
+  const w = watchdogState(commandId)
+  if (w.attempts >= WATCHDOG_DELAYS_MS.length) {
+    emit({ type: 'watchdog', commandId, state: 'gave-up', attempts: w.attempts })
+    w.attempts = 0
+    return
+  }
+  const delayMs = WATCHDOG_DELAYS_MS[w.attempts]
+  w.attempts += 1
+  emit({ type: 'watchdog', commandId, state: 'restarting', attempt: w.attempts, delayMs })
+  w.timer = setTimeout(() => {
+    w.timer = null
+    if (!quitting) start(commandId, { fromWatchdog: true })
+  }, delayMs)
+}
+
+/** Names of currently running commands, for the close confirmation. */
+export function listRunning() {
+  const running = []
+  for (const [commandId, entry] of registry) {
+    if (entry.status !== 'running' && entry.status !== 'starting') continue
+    let label = `comando ${commandId}`
+    try { label = commandsService.getCommand(commandId).label || label } catch { /* keep fallback */ }
+    running.push({ commandId, label })
+  }
+  return running
+}
 
 /** @type {Array<(payload: object) => void>} */
 const listeners = []
@@ -87,12 +140,13 @@ function pushOutput(entry, stream, text) {
  */
 export function status(commandId) {
   const entry = registry.get(commandId)
-  if (!entry) return { commandId, status: 'stopped', pid: null, startedAt: null, exitCode: null, signal: null, unexpectedExit: false }
+  if (!entry) return { commandId, status: 'stopped', pid: null, startedAt: null, exitedAt: null, exitCode: null, signal: null, unexpectedExit: false }
   return {
     commandId,
     status: entry.status,
     pid: entry.pid,
     startedAt: entry.startedAt,
+    exitedAt: entry.exitedAt ?? null,
     exitCode: entry.exitCode,
     signal: entry.signal,
     unexpectedExit: entry.unexpectedExit
@@ -137,7 +191,13 @@ function resolveSpawnOptions(cmd) {
  * call `restart` instead.
  * @param {number} commandId
  */
-export function start(commandId) {
+export function start(commandId, { fromWatchdog = false } = {}) {
+  if (!fromWatchdog) {
+    // Manual start: user is in control, cancel pending auto-restart
+    // and give the watchdog a fresh budget for the next crash.
+    cancelWatchdogRestart(commandId)
+    watchdogState(commandId).attempts = 0
+  }
   const existing = registry.get(commandId)
   if (existing && existing.status === 'running') {
     return status(commandId)
@@ -188,6 +248,9 @@ export function start(commandId) {
   entry.startedAt = new Date().toISOString()
   entry.status = 'running'
   emit({ type: 'status', commandId, status: 'running', pid: child.pid, startedAt: entry.startedAt })
+  const w = watchdogState(commandId)
+  if (w.stableTimer) clearTimeout(w.stableTimer)
+  w.stableTimer = setTimeout(() => { w.attempts = 0 }, WATCHDOG_STABLE_MS)
 
   child.stdout.on('data', (chunk) => {
     const text = chunk.toString('utf-8')
@@ -216,7 +279,10 @@ export function start(commandId) {
     entry.exitCode = code
     entry.signal = signal
     entry.unexpectedExit = unexpected
+    entry.exitedAt = new Date().toISOString()
     entry.child = null
+    const w = watchdogState(commandId)
+    if (w.stableTimer) { clearTimeout(w.stableTimer); w.stableTimer = null }
     emit({
       type: 'exit',
       commandId,
@@ -225,6 +291,7 @@ export function start(commandId) {
       unexpectedExit: unexpected
     })
     emit({ type: 'status', commandId, status: 'exited', exitCode: code, signal, unexpectedExit: unexpected })
+    if (unexpected) scheduleWatchdogRestart(commandId)
   })
 
   return status(commandId)
@@ -251,6 +318,8 @@ function killGroup(pid, signal) {
  * @param {number} commandId
  */
 export function stop(commandId) {
+  cancelWatchdogRestart(commandId)
+  watchdogState(commandId).attempts = 0
   const entry = registry.get(commandId)
   if (!entry || entry.status !== 'running' || !entry.pid) {
     return Promise.resolve(status(commandId))
@@ -292,6 +361,11 @@ export async function restart(commandId) {
  * the app exits.
  */
 export async function stopAll() {
+  quitting = true
+  for (const w of watchdog.values()) {
+    if (w.timer) clearTimeout(w.timer)
+    if (w.stableTimer) clearTimeout(w.stableTimer)
+  }
   const ids = Array.from(registry.keys())
   await Promise.all(ids.map((id) => stop(id)))
 }

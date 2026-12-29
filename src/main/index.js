@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, Menu, dialog } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerHandlers } from './ipc/router.js'
@@ -64,6 +64,31 @@ async function createMainWindow() {
     mainWindow?.show()
   })
   mainWindow.setMenuBarVisibility(false)
+
+  // Closing the window stops every managed server (before-quit ->
+  // stopAll). A non-technical user must not do that by accident:
+  // confirm, naming what is running, before letting the close happen.
+  let closeConfirmed = false
+  mainWindow.on('close', async (event) => {
+    if (closeConfirmed) return
+    const running = processManager.listRunning()
+    if (running.length === 0) return
+    event.preventDefault()
+    const names = running.map((r) => `• ${r.label}`).join('\n')
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Cancelar', 'Fechar e parar tudo'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Fechar o Home Lab?',
+      message: 'Estes servidores estão no ar e vão parar se você fechar:',
+      detail: names
+    })
+    if (response === 1) {
+      closeConfirmed = true
+      mainWindow?.close()
+    }
+  })
 
   mainWindow.on('closed', () => {
     mainWindow = null

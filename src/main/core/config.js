@@ -48,3 +48,20 @@ export async function getThemePreference() {
 export async function setThemePreference(theme) {
   return setSetting('theme', theme)
 }
+
+// UX preferences (2026-12-29): plain-language mode for non-technical
+// users. advancedMode hides terminal/JSON/SQLite from the main screens
+// (nothing is removed — the toggle brings them back); watchdogEnabled
+// controls auto-restart of commands that exit unexpectedly.
+export function getUxSettings() {
+  return {
+    advancedMode: getSetting('ux.advancedMode', '0') === '1',
+    watchdogEnabled: getSetting('ux.watchdogEnabled', '1') === '1'
+  }
+}
+
+export function setUxSettings(patch) {
+  if (typeof patch?.advancedMode === 'boolean') setSetting('ux.advancedMode', patch.advancedMode ? '1' : '0')
+  if (typeof patch?.watchdogEnabled === 'boolean') setSetting('ux.watchdogEnabled', patch.watchdogEnabled ? '1' : '0')
+  return getUxSettings()
+}

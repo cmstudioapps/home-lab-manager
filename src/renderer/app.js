@@ -13,6 +13,7 @@ import { renderMonitorView } from './views/monitor-view.js'
 import { initGovernorController } from './governor-controller.js'
 import { initCommandPalette } from './components/command-palette.js'
 import { createTitlebar } from './components/titlebar.js'
+import { showToast } from './components/toast.js'
 
 const ROUTES = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
@@ -32,7 +33,10 @@ const state = {
   route: getRouteFromHash() ?? DEFAULT_ROUTE,
   theme: { mode: 'system', resolved: 'light' },
   /** @type {object|null} currently open project in the detail view, or null for the gallery */
-  selectedProject: null
+  selectedProject: null,
+  // Modo avançado (Ajustes): terminal/JSON/SQLite só aparecem com ele
+  // ligado. Nada é removido — é só esconder o técnico da tela principal.
+  advancedMode: false
 }
 
 function getRouteFromHash() {
@@ -106,6 +110,7 @@ function buildSidebar() {
   nav.className = 'sidebar__nav'
 
   for (const route of ROUTES) {
+    if (route.id === 'terminal' && !state.advancedMode) continue
     const btn = document.createElement('button')
     btn.type = 'button'
     btn.dataset.route = route.id
@@ -175,7 +180,13 @@ function buildContent() {
   if (state.route === 'settings') {
     const { element } = renderSettingsView({
       themeState: state.theme,
-      onThemeSelect: handleThemeSelect
+      onThemeSelect: handleThemeSelect,
+      onUxChanged: (ux) => {
+        state.advancedMode = ux.advancedMode
+        if (!ux.advancedMode && state.route === 'terminal') state.route = 'projects'
+        sidebarEl?.remove(); sidebarEl = null
+        render()
+      }
     })
     inner.appendChild(element)
   } else if (state.route === 'projects') {
@@ -183,7 +194,8 @@ function buildContent() {
       inner.appendChild(
         renderProjectDetailView({
           project: state.selectedProject,
-          onBack: backToProjectsGallery
+          onBack: backToProjectsGallery,
+          advancedMode: state.advancedMode
         })
       )
     } else {
@@ -293,6 +305,14 @@ async function bootstrap() {
   }
   applyThemeToDom(state.theme.mode)
 
+  try {
+    const ux = await window.api.ux.get()
+    state.advancedMode = ux.advancedMode
+    if (!ux.advancedMode && state.route === 'terminal') state.route = 'projects'
+  } catch (err) {
+    console.error('ux:get failed', err)
+  }
+
   // Keep in sync with OS-level theme changes / changes from other windows.
   window.api.theme.onChange((payload) => {
     state.theme = { ...state.theme, resolved: payload.resolved, mode: payload.mode }
@@ -318,7 +338,15 @@ async function bootstrap() {
 
   // Keep the sidebar "em execução" indicator live.
   refreshRunningIndicator()
-  window.api.processes.onEvent(() => refreshRunningIndicator())
+  window.api.processes.onEvent((payload) => {
+    refreshRunningIndicator()
+    if (payload?.type === 'watchdog' && payload.state === 'restarting') {
+      showToast({ title: 'Um servidor caiu', text: `Religando sozinho (tentativa ${payload.attempt} de 3)…`, variant: 'warn' })
+    }
+    if (payload?.type === 'watchdog' && payload.state === 'gave-up') {
+      showToast({ title: 'Servidor não religou', text: 'Tentei 3 vezes e ele continua caindo. Abra o projeto para ver o erro.', variant: 'warn' })
+    }
+  })
 }
 
 bootstrap()

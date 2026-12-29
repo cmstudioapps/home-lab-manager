@@ -2328,3 +2328,22 @@ select.field__input { cursor: pointer; }
   color: var(--color-danger);
   font-size: var(--font-size-sm);
 }
+
+/* Plain-language state sentence + big run button (2026-12-29 UX) */
+.project-card__frase {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text-primary, inherit);
+  margin: var(--space-2) 0;
+}
+.project-card__run-toggle {
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+  width: 100%;
+}
+.project-card__run-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}

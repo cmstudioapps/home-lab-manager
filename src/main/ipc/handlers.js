@@ -4,7 +4,7 @@
 
 import { app, nativeTheme } from 'electron'
 import { assertBoolean, assertOneOf } from '../core/validate.js'
-import { getThemePreference, setThemePreference } from '../core/config.js'
+import { getThemePreference, setThemePreference, getUxSettings, setUxSettings } from '../core/config.js'
 import { getOpenAtLogin, setOpenAtLogin } from '../core/autostart.js'
 
 const THEME_MODES = ['light', 'dark', 'system']
@@ -42,6 +42,14 @@ export function buildHandlers() {
     // there); on macOS/Windows it uses the native login-item settings.
     'app:getLoginItem': async () => {
       return { openAtLogin: getOpenAtLogin() }
+    },
+
+    'ux:get': async () => getUxSettings(),
+
+    'ux:set': async (_event, patch) => {
+      if (patch?.advancedMode !== undefined) assertBoolean(patch.advancedMode, 'advancedMode')
+      if (patch?.watchdogEnabled !== undefined) assertBoolean(patch.watchdogEnabled, 'watchdogEnabled')
+      return setUxSettings(patch ?? {})
     },
 
     'app:setLoginItem': async (_event, enabled) => {

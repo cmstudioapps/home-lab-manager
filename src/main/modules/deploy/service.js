@@ -72,7 +72,7 @@ export function getProjectDeploySettings(projectId) {
   const row = db
     .prepare('SELECT production_mode, production_db_source_path, last_deployed_at FROM projects WHERE id = ?')
     .get(projectId)
-  if (!row) throw new Error(`Project ${projectId} not found`)
+  if (!row) throw new Error('Projeto não encontrado.')
   return {
     productionMode: Boolean(row.production_mode),
     productionDbSourcePath: row.production_db_source_path,
@@ -83,7 +83,7 @@ export function getProjectDeploySettings(projectId) {
 function getProjectDirectory(projectId) {
   const db = getDb()
   const row = db.prepare('SELECT directory FROM projects WHERE id = ?').get(projectId)
-  if (!row) throw new Error(`Project ${projectId} not found`)
+  if (!row) throw new Error('Projeto não encontrado.')
   return row.directory
 }
 
@@ -95,7 +95,7 @@ export function setProductionMode(projectId, enabled) {
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
     )
     .run({ projectId, enabled: enabled ? 1 : 0 })
-  if (result.changes === 0) throw new Error(`Project ${projectId} not found`)
+  if (result.changes === 0) throw new Error('Projeto não encontrado.')
   return getProjectDeploySettings(projectId)
 }
 
@@ -131,7 +131,7 @@ export function setProductionDbSource(projectId, dbPath) {
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
     )
     .run({ projectId, dbPath: dbPath !== null ? path.resolve(dbPath) : null })
-  if (result.changes === 0) throw new Error(`Project ${projectId} not found`)
+  if (result.changes === 0) throw new Error('Projeto não encontrado.')
   return getProjectDeploySettings(projectId)
 }
 
@@ -151,7 +151,7 @@ export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, 
 
   if (!hasDeployment(projectId)) {
     throw new Error(
-      'Este projeto está em modo de produção mas ainda não foi implantado. Clique em "Deployar" antes de iniciar.'
+      'Tem alteração nova na pasta que ainda não foi aplicada. Clique em "Aplicar alterações" antes de iniciar.'
     )
   }
 
@@ -313,7 +313,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
   const runningStatuses = listProjectCommandStatuses(projectId)
   if (runningStatuses.some((s) => s === 'running' || s === 'starting')) {
     throw new Error(
-      'Pare todos os comandos em execução deste projeto antes de deployar — isso evita trocar os arquivos por baixo de um processo ativo.'
+      'Pare o servidor antes de aplicar as alterações — assim nada é trocado com ele no ar.'
     )
   }
 
@@ -363,7 +363,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
  */
 export async function exportDeployment(projectId, destinationParentDir, projectName) {
   if (!hasDeployment(projectId)) {
-    throw new Error('Nada implantado ainda para este projeto.')
+    throw new Error('Nada aplicado ainda neste projeto. Use "Aplicar alterações" primeiro.')
   }
   const safeName = projectName.replace(/[^a-zA-Z0-9-_]+/g, '-')
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
