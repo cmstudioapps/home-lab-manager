@@ -18,10 +18,7 @@ export function buildDeployHandlers() {
   return {
     'deploy:getInfo': async (_event, projectId) => {
       assertPositiveInteger(projectId, 'projectId')
-      return {
-        ...deployService.getProjectDeploySettings(projectId),
-        hasDeployment: deployService.hasDeployment(projectId)
-      }
+return deployService.getDeployInfo(projectId)
     },
 
     'deploy:setProductionMode': async (_event, projectId, enabled) => {
@@ -48,8 +45,8 @@ export function buildDeployHandlers() {
       return deployService.setProductionDbSource(projectId, dbPath ?? null)
     },
 
-    // Pasta extra: sem caminho abre o seletor; com caminho (sugestão
-    // detectada no código) adiciona direto. Validação no service.
+    // Pasta extra manual (não referenciada no código — a referenciada
+    // entra sozinha): sem caminho abre o seletor. Validação no service.
     'deploy:addExtraFolder': async (event, projectId, sourcePath) => {
       assertPositiveInteger(projectId, 'projectId')
       assertOptionalString(sourcePath, 'sourcePath')
@@ -69,9 +66,10 @@ export function buildDeployHandlers() {
       return deployService.removeExtraFolder(projectId, name)
     },
 
-    'deploy:suggestExtraFolders': async (_event, projectId) => {
+    'deploy:includeExtraFolder': async (_event, projectId, name) => {
       assertPositiveInteger(projectId, 'projectId')
-      return deployService.suggestExtraFolders(projectId)
+      assertOptionalString(name, 'name')
+      return deployService.includeExtraFolder(projectId, name)
     },
 
     'deploy:hasPendingChanges': async (_event, projectId) => {

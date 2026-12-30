@@ -274,13 +274,39 @@ export function getProjectDeploySettings(projectId) {
   }
 }
 
-/** Pastas extras configuradas, na ordem em que foram adicionadas. */
+/** Pastas extras adicionadas manualmente, na ordem em que entraram. */
 export function listExtraFolders(projectId) {
   const db = getDb()
   return db
     .prepare('SELECT id, source_path, name FROM deploy_extra_folders WHERE project_id = ? ORDER BY id')
     .all(projectId)
-    .map((row) => ({ id: row.id, sourcePath: row.source_path, name: row.name }))
+    .map((row) => ({ id: row.id, sourcePath: row.source_path, name: row.name, origin: 'manual' }))
+}
+
+/** Nomes de pasta irmã que o usuário excluiu de propósito (opt-out). */
+export function listExcludedExtraFolders(projectId) {
+  const db = getDb()
+  return db
+    .prepare('SELECT name FROM deploy_extra_folder_exclusions WHERE project_id = ? ORDER BY name')
+    .all(projectId)
+    .map((row) => row.name)
+}
+
+/**
+ * Pastas extras EFETIVAS do deploy: manuais ∪ irmãs referenciadas no
+ * código (detectadas na hora, entram sozinhas — réplica perfeita não
+ * pede clique) − excluídas pelo usuário. Manual ganha da automática
+ * no mesmo nome (caminho escolhido à mão manda).
+ */
+export async function resolveExtraFolders(projectId, detected = null) {
+  const manual = listExtraFolders(projectId)
+  const excluded = new Set(listExcludedExtraFolders(projectId))
+  const byName = new Map(manual.map((e) => [e.name, e]))
+  for (const folder of detected ?? (await detectReferencedExtraFolders(projectId))) {
+    if (excluded.has(folder.name) || byName.has(folder.name)) continue
+    byName.set(folder.name, { ...folder, origin: 'automatica' })
+  }
+  return [...byName.values()]
 }
 
 /**
@@ -313,6 +339,8 @@ export function addExtraFolder(projectId, sourcePath) {
     throw new Error('Essa pasta contém o projeto inteiro. Adicione a pasta irmã específica (ex.: siteweb).')
   }
   const db = getDb()
+  // Adicionar à mão desfaz exclusão anterior do mesmo nome.
+  db.prepare('DELETE FROM deploy_extra_folder_exclusions WHERE project_id = ? AND name = ?').run(projectId, name)
   try {
     db.prepare('INSERT INTO deploy_extra_folders (project_id, source_path, name) VALUES (?, ?, ?)').run(
       projectId,
@@ -325,12 +353,34 @@ export function addExtraFolder(projectId, sourcePath) {
   return getProjectDeploySettings(projectId)
 }
 
-export function removeExtraFolder(projectId, name) {
+/**
+ * Tira a pasta extra da cópia: manual sai da tabela e, se o código
+ * referencia ../nome, grava o opt-out — senão ela voltaria sozinha
+ * no próximo aplicar, que é o comportamento padrão.
+ */
+export async function removeExtraFolder(projectId, name) {
+  if (!isSafeExtraName(name)) throw new Error('Pasta extra não encontrada.')
+  const detected = (await detectReferencedExtraFolders(projectId)).some((e) => e.name === name)
   const db = getDb()
   const result = db
     .prepare('DELETE FROM deploy_extra_folders WHERE project_id = ? AND name = ?')
     .run(projectId, name)
-  if (result.changes === 0) throw new Error('Pasta extra não encontrada.')
+  if (result.changes === 0 && !detected) throw new Error('Pasta extra não encontrada.')
+  if (detected) {
+    db.prepare(
+      'INSERT OR IGNORE INTO deploy_extra_folder_exclusions (project_id, name) VALUES (?, ?)'
+    ).run(projectId, name)
+  }
+  return getProjectDeploySettings(projectId)
+}
+
+/** Desfaz o opt-out: a pasta referenciada volta a entrar sozinha. */
+export function includeExtraFolder(projectId, name) {
+  const db = getDb()
+  const result = db
+    .prepare('DELETE FROM deploy_extra_folder_exclusions WHERE project_id = ? AND name = ?')
+    .run(projectId, name)
+  if (result.changes === 0) throw new Error('Essa pasta não está excluída.')
   return getProjectDeploySettings(projectId)
 }
 
@@ -560,7 +610,7 @@ export async function hasPendingChanges(projectId) {
     return { deployed: true, pending: true, reason: 'copy-filter-outdated' }
   }
   const directory = getProjectDirectory(projectId)
-  const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory }
+  const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory, extraFolders: await resolveExtraFolders(projectId) }
   // Pasta extra adicionada/removida depois do último aplicar, ou
   // cópia da extra sumida do disco: pendente, pra reaplicar e a
   // isolada voltar a ser réplica do que o servidor enxerga.
@@ -739,7 +789,9 @@ async function snapshotProductionDb(snapshotDir, projectDirectory, dbSourcePath)
  */
 export async function deploy(projectId, { listProjectCommandStatuses }) {
   const directory = getProjectDirectory(projectId)
-  const settings = getProjectDeploySettings(projectId)
+  // Extras efetivas detectadas na hora de aplicar: irmã referenciada
+  // entra sozinha, sem clique prévio.
+  const settings = { ...getProjectDeploySettings(projectId), extraFolders: await resolveExtraFolders(projectId) }
   const { productionDbSourcePath } = settings
 
   assertNotRunning(listProjectCommandStatuses, projectId, 'aplicar as alterações')
@@ -748,7 +800,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
   for (const extra of extras) {
     if (!fsSync.existsSync(extra.sourcePath)) {
       throw new Error(
-        `Pasta extra "${extra.name}" não encontrada em ${extra.sourcePath}. Corrija ou remova ela na aba Produção antes de aplicar.`
+        `Pasta extra "${extra.name}" não encontrada em ${extra.sourcePath}. Corrija ou exclua ela na aba Produção antes de aplicar.`
       )
     }
   }
@@ -796,7 +848,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     productionDbRelativePath: productionDbSourcePath
       ? path.relative(directory, productionDbSourcePath)
       : null,
-    extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath }))
+    extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath, origin: e.origin || 'manual' }))
   }
 
   // Atomic-ish swap: current (+ extras da versão antiga) -> history
@@ -856,14 +908,14 @@ export async function exportDeployment(projectId, destinationParentDir, projectN
 
 /**
  * Detecta pasta irmã referenciada no código (../nome ou
- * path.join(__dirname, '..', 'nome')) que existe ao lado do projeto
- * e ainda não é extra — pra UI sugerir adicionar com um clique.
- * Varredura limitada: sem node_modules/.git, só código, arquivo
- * pequeno. Sugestão, nunca adição automática.
+ * path.join(__dirname, '..', 'nome')) que existe ao lado do projeto.
+ * Ela entra AUTOMATICAMENTE no deploy (ver resolveExtraFolders):
+ * réplica perfeita não pede clique pra copiar o que o servidor
+ * enxerga. Varredura limitada: sem node_modules/.git, só código,
+ * arquivo pequeno.
  */
-export async function suggestExtraFolders(projectId) {
+export async function detectReferencedExtraFolders(projectId) {
   const directory = getProjectDirectory(projectId)
-  const configured = new Set(listExtraFolders(projectId).map((e) => e.name))
   const parentDir = path.dirname(directory)
   const refs = new Map()
   const codeExts = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'])
@@ -904,9 +956,9 @@ export async function suggestExtraFolders(projectId) {
   }
 
   await walk(directory)
-  const suggestions = []
+  const detected = []
   for (const [name, references] of refs) {
-    if (!isSafeExtraName(name) || configured.has(name)) continue
+    if (!isSafeExtraName(name)) continue
     if (name === path.basename(directory)) continue
     const sourcePath = path.join(parentDir, name)
     try {
@@ -914,7 +966,25 @@ export async function suggestExtraFolders(projectId) {
     } catch {
       continue
     }
-    suggestions.push({ name, sourcePath, references })
+    detected.push({ name, sourcePath, references })
   }
-  return suggestions.sort((a, b) => b.references - a.references)
+  return detected.sort((a, b) => b.references - a.references)
+}
+
+/**
+ * Info completa pra aba Produção: settings + extras EFETIVAS (manual
+ * + automática) + excluídas que o código ainda referencia (pra UI
+ * mostrar o opt-out e oferecer incluir de novo).
+ */
+export async function getDeployInfo(projectId) {
+  const settings = getProjectDeploySettings(projectId)
+  const detected = await detectReferencedExtraFolders(projectId)
+  const extraFolders = await resolveExtraFolders(projectId, detected)
+  const excludedNames = new Set(listExcludedExtraFolders(projectId))
+  return {
+    ...settings,
+    hasDeployment: hasDeployment(projectId),
+    extraFolders,
+    excludedExtraFolders: detected.filter((e) => excludedNames.has(e.name))
+  }
 }

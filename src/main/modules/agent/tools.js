@@ -25,6 +25,20 @@ function json(value) {
   return JSON.stringify(value, null, 1)
 }
 
+/** Pastas extras efetivas (automática entra sozinha) + excluídas. */
+async function pastasExtrasInfo(projectId) {
+  const info = await deploy.getDeployInfo(projectId).catch(() => null)
+  if (!info) return { pastasExtras: [], pastasExtrasExcluidas: [] }
+  return {
+    pastasExtras: info.extraFolders.map((e) => ({
+      referencia: `../${e.name}`,
+      origem: e.sourcePath,
+      entrada: e.origin === 'automatica' ? 'automática (referenciada no código)' : 'manual'
+    })),
+    pastasExtrasExcluidas: info.excludedExtraFolders.map((e) => `../${e.name}`)
+  }
+}
+
 function rootsFor(project) {
   return {
     original: project.directory,
@@ -128,7 +142,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         modoIsolado: settings.productionMode,
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
-        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
+        ...(await pastasExtrasInfo(projectId)),
         rodandoDe: settings.productionMode ? 'cópia isolada' : 'pasta original',
         comandos: statusLine(projectId)
       })
@@ -140,8 +154,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         modoIsolado: settings.productionMode,
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
-        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
-        pastasExtrasSugeridas: await deploy.suggestExtraFolders(projectId).catch(() => []),
+        ...(await pastasExtrasInfo(projectId)),
         pendencias: await deploy.hasPendingChanges(projectId).catch(() => null)
       })
     },
@@ -326,8 +339,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return json({
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
-        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
-        pastasExtrasSugeridas: await deploy.suggestExtraFolders(projectId).catch(() => []),
+        ...(await pastasExtrasInfo(projectId)),
         temAlteracaoPendente: await deploy.hasPendingChanges(projectId).catch(() => null),
         versoesAnteriores: (await deploy.listHistory(projectId)).map((h) => ({ id: h.id, aplicadaEm: h.deployedAt }))
       })

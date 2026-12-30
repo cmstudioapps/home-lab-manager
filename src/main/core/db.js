@@ -306,6 +306,22 @@ const MIGRATIONS = [
         );
       `)
     }
+  },
+  {
+    // Pasta irmã referenciada no código (../siteweb) entra AUTOMÁTICA
+    // no deploy — réplica perfeita não pede clique. Esta tabela é só
+    // o opt-out: nome que o usuário excluiu de propósito.
+    name: '013_deploy_extra_folder_exclusions',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS deploy_extra_folder_exclusions (
+          project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          PRIMARY KEY (project_id, name)
+        );
+      `)
+    }
   }
 ]
 

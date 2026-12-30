@@ -185,25 +185,25 @@ export function createDeploySection({ project, loadDataFileTree }) {
   card.appendChild(dbRow)
 
   // Pastas extras: irmã referenciada no código (../siteweb) entra
-  // como irmã da cópia, pra referência resolver igual em produção.
+  // SOZINHA como irmã da cópia — réplica perfeita não pede clique.
+  // Aqui só mostra que vai junto; excluir é opt-out, e adicionar à
+  // mão continua possível pra pasta não referenciada.
   const extrasRow = document.createElement('div')
   extrasRow.className = 'settings-row'
   const extrasLabelWrap = document.createElement('div')
   extrasLabelWrap.innerHTML = `
     <div class="settings-row__label">Pastas extras</div>
     <div class="settings-row__hint">
-      Pasta irmã que o servidor enxerga fora do projeto (ex.: páginas em
-      ../siteweb). Vai junto a cada aplicar, como irmã da cópia isolada,
-      com o mesmo filtro — sem ela a página dá Cannot GET em produção.
+      Pasta irmã referenciada no código (ex.: páginas em ../siteweb)
+      entra automaticamente a cada aplicar, como irmã da cópia isolada.
+      Adicionar à mão só pra pasta que o código não referencia.
     </div>
   `
-  const addExtraBtn = createButton({ label: 'Adicionar pasta extra', variant: 'secondary', icon: icon('folder') })
+  const addExtraBtn = createButton({ label: 'Adicionar pasta manualmente', variant: 'secondary', icon: icon('folder') })
   extrasRow.append(extrasLabelWrap, addExtraBtn)
   card.appendChild(extrasRow)
   const extrasHost = document.createElement('div')
   card.appendChild(extrasHost)
-  const suggestionsHost = document.createElement('div')
-  card.appendChild(suggestionsHost)
   wrap.appendChild(card)
 
   const historyCard = document.createElement('div')
@@ -230,11 +230,10 @@ export function createDeploySection({ project, loadDataFileTree }) {
 
   async function refresh() {
     try {
-      const [info, pending, history, suggestions] = await Promise.all([
+      const [info, pending, history] = await Promise.all([
         window.api.deploy.getInfo(project.id),
         window.api.deploy.hasPendingChanges(project.id),
-        window.api.deploy.listHistory(project.id),
-        window.api.deploy.suggestExtraFolders(project.id).catch(() => [])
+        window.api.deploy.listHistory(project.id)
       ])
       if (disposed) return
       // Rodando ou parado muda a frase ("rodando da cópia" x "ao
@@ -282,7 +281,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
         ? (info.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
         : '✓ Tudo aplicado'
 
-      renderExtras(info.extraFolders || [], suggestions || [])
+      renderExtras(info.extraFolders || [], info.excludedExtraFolders || [])
       await refreshDbSelect(info.productionDbSourcePath)
       renderHistory(history)
     } catch (err) {
@@ -291,32 +290,38 @@ export function createDeploySection({ project, loadDataFileTree }) {
     }
   }
 
-  function renderExtras(extras, suggestions) {
+  function renderExtras(extras, excluded) {
     extrasHost.replaceChildren()
-    if (extras.length === 0) {
+    if (extras.length === 0 && excluded.length === 0) {
       const empty = document.createElement('div')
       empty.className = 'settings-row__hint'
-      empty.textContent = 'Nenhuma pasta extra. Se o servidor serve página de pasta irmã, adicione ela aqui.'
+      empty.textContent = 'Nenhuma pasta irmã referenciada no código. Se o servidor usa uma que o código não referencia, adicione manualmente.'
       extrasHost.appendChild(empty)
     }
     for (const extra of extras) {
+      const automatica = extra.origin === 'automatica'
       const row = document.createElement('div')
       row.className = 'deploy-history-row'
       const texts = document.createElement('div')
       const nameEl = document.createElement('div')
       nameEl.className = 'settings-row__label'
-      nameEl.textContent = `../${extra.name}`
+      nameEl.textContent = `../${extra.name} — vai junto`
       const hint = document.createElement('div')
       hint.className = 'settings-row__hint'
-      hint.textContent = extra.sourcePath
+      hint.textContent = automatica
+        ? `Detectada no código, entra automaticamente. ${extra.sourcePath}`
+        : `Adicionada manualmente. ${extra.sourcePath}`
       texts.append(nameEl, hint)
-      const btn = createButton({ label: 'Remover', variant: 'secondary' })
+      const btn = createButton({ label: automatica ? 'Excluir da cópia' : 'Remover', variant: 'secondary' })
       btn.addEventListener('click', async () => {
         try {
           await window.api.deploy.removeExtraFolder(project.id, extra.name)
-          showToast({ title: 'Pasta extra removida', text: `../${extra.name} sai da cópia no próximo aplicar.` })
+          showToast({
+            title: automatica ? 'Pasta excluída da cópia' : 'Pasta extra removida',
+            text: `../${extra.name} sai da cópia no próximo aplicar.`
+          })
         } catch (err) {
-          showToast({ title: 'Não foi possível remover', text: err?.message || 'Tente novamente.', variant: 'warn' })
+          showToast({ title: 'Não foi possível excluir', text: err?.message || 'Tente novamente.', variant: 'warn' })
         } finally {
           refresh()
         }
@@ -324,31 +329,30 @@ export function createDeploySection({ project, loadDataFileTree }) {
       row.append(texts, btn)
       extrasHost.appendChild(row)
     }
-    suggestionsHost.replaceChildren()
-    for (const suggestion of suggestions) {
+    for (const extra of excluded) {
       const row = document.createElement('div')
       row.className = 'deploy-history-row'
       const texts = document.createElement('div')
       const nameEl = document.createElement('div')
       nameEl.className = 'settings-row__label'
-      nameEl.textContent = `O código referencia ../${suggestion.name}`
+      nameEl.textContent = `../${extra.name} — excluída`
       const hint = document.createElement('div')
       hint.className = 'settings-row__hint'
-      hint.textContent = 'Sem ela na cópia isolada, essa referência quebra em produção.'
+      hint.textContent = 'O código referencia, mas você excluiu: não vai na cópia isolada.'
       texts.append(nameEl, hint)
-      const btn = createButton({ label: `Adicionar ../${suggestion.name}`, variant: 'secondary', icon: icon('folder') })
+      const btn = createButton({ label: 'Incluir de novo', variant: 'secondary' })
       btn.addEventListener('click', async () => {
         try {
-          await window.api.deploy.addExtraFolder(project.id, suggestion.sourcePath)
-          showToast({ title: 'Pasta extra adicionada', text: `../${suggestion.name} entra no próximo aplicar.` })
+          await window.api.deploy.includeExtraFolder(project.id, extra.name)
+          showToast({ title: 'Pasta incluída de novo', text: `../${extra.name} volta a entrar automaticamente no próximo aplicar.` })
         } catch (err) {
-          showToast({ title: 'Não foi possível adicionar', text: err?.message || 'Tente novamente.', variant: 'warn' })
+          showToast({ title: 'Não foi possível incluir', text: err?.message || 'Tente novamente.', variant: 'warn' })
         } finally {
           refresh()
         }
       })
       row.append(texts, btn)
-      suggestionsHost.appendChild(row)
+      extrasHost.appendChild(row)
     }
   }
 
