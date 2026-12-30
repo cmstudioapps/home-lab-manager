@@ -1,10 +1,13 @@
-// Botão único "Abrir no editor": segue de onde o servidor roda.
-// Modo produção com cópia aplicada → abre a cópia isolada; senão, a
-// pasta original. O rótulo diz qual pasta vai abrir, e o clique
-// reconfere o estado antes de abrir (rótulo velho não abre pasta errada).
+// Botão único "Abrir no editor", regra do Caio:
+// - rodando na cópia isolada → abre a cópia isolada
+// - rodando na pasta original → abre a pasta original
+// - nada rodando → pergunta qual pasta abrir (cópia só se existir)
+// O rótulo diz o que vai acontecer e o clique reconfere o estado
+// antes de abrir (rótulo velho não abre pasta errada).
 // Com mais de um editor instalado, vira menu (Zed / VS Code / …).
 
 import { createButton } from './button.js'
+import { createModal } from './modal.js'
 import { showToast } from './toast.js'
 import { icon } from '../icons/icons.js'
 
@@ -23,7 +26,9 @@ function loadEditors() {
 export function createEditorButton({ project }) {
   const host = document.createElement('span')
   host.className = 'editor-buttons'
+  let running = false
   let isolated = false
+  let hasDeployment = false
   let editors = []
   let menu = null
   let disposed = false
@@ -32,36 +37,89 @@ export function createEditorButton({ project }) {
   mainBtn.style.display = 'none'
   host.appendChild(mainBtn)
 
-  function folderLabel() {
-    return isolated ? 'cópia isolada' : 'pasta original'
+  function folderLabel(ofIsolated) {
+    return ofIsolated ? 'cópia isolada' : 'pasta original'
   }
 
   function renderLabel() {
     const span = mainBtn.querySelector('span:last-child')
     if (!span) return
-    span.textContent = editors.length === 1
-      ? `Abrir ${folderLabel()} no ${editors[0].label}`
-      : `Abrir ${folderLabel()} no editor`
+    const editorLabel = editors.length === 1 ? editors[0].label : 'editor'
+    span.textContent = running
+      ? `Abrir ${folderLabel(isolated)} no ${editorLabel}`
+      : `Abrir no ${editorLabel}`
   }
 
   async function refresh() {
     if (host.isConnected === false && editors.length) { clearInterval(timer); return }
     try {
-      const info = await window.api.deploy.getInfo(project.id)
+      const [info, cmds, statuses] = await Promise.all([
+        window.api.deploy.getInfo(project.id),
+        window.api.commands.list(project.id),
+        window.api.processes.listStatuses()
+      ])
+      hasDeployment = Boolean(info.hasDeployment)
       isolated = Boolean(info.productionMode && info.hasDeployment)
+      const ids = new Set(cmds.map((c) => c.id))
+      running = statuses.some((s) => ids.has(s.commandId) && (s.status === 'running' || s.status === 'starting'))
     } catch { /* mantém o último estado conhecido */ }
     if (!disposed) renderLabel()
   }
 
-  async function open(editor) {
-    await refresh()
+  async function open(editor, ofIsolated) {
     try {
-      if (isolated) await window.api.editors.openSnapshot(project.id, editor.id)
+      if (ofIsolated) await window.api.editors.openSnapshot(project.id, editor.id)
       else await window.api.editors.openProject(project.id, editor.id)
-      showToast({ title: `Abrindo ${folderLabel()} no ${editor.label}` })
+      showToast({ title: `Abrindo ${folderLabel(ofIsolated)} no ${editor.label}` })
     } catch (err) {
       showToast({ title: `Não foi possível abrir no ${editor.label}`, text: err?.message || 'Tente novamente.', variant: 'warn' })
     }
+  }
+
+  function pickEditor(ofIsolated) {
+    if (editors.length === 1) {
+      open(editors[0], ofIsolated)
+      return
+    }
+    closeMenu()
+    menu = document.createElement('div')
+    menu.className = 'editor-menu'
+    for (const editor of editors) {
+      const item = document.createElement('button')
+      item.type = 'button'
+      item.className = 'editor-menu__item'
+      item.textContent = `Abrir ${folderLabel(ofIsolated)} no ${editor.label}`
+      item.addEventListener('click', () => { closeMenu(); open(editor, ofIsolated) })
+      menu.appendChild(item)
+    }
+    host.appendChild(menu)
+    document.addEventListener('click', onDocClick)
+  }
+
+  function askFolder() {
+    const body = document.createElement('div')
+    body.className = 'confirm-dialog'
+    const message = document.createElement('p')
+    message.className = 'confirm-dialog__message'
+    message.textContent = 'O servidor está parado. Qual pasta você quer abrir no editor?'
+    body.appendChild(message)
+    const actions = document.createElement('div')
+    actions.className = 'confirm-dialog__actions'
+    actions.style.marginTop = 'var(--space-4)'
+    const originalBtn = document.createElement('button')
+    originalBtn.type = 'button'
+    originalBtn.className = 'btn btn--secondary'
+    originalBtn.textContent = 'Pasta original'
+    const isolatedBtn = document.createElement('button')
+    isolatedBtn.type = 'button'
+    isolatedBtn.className = 'btn btn--primary'
+    isolatedBtn.textContent = 'Cópia isolada'
+    actions.append(originalBtn, isolatedBtn)
+    body.appendChild(actions)
+    const modal = createModal({ title: 'Abrir no editor', children: [body], initialFocus: originalBtn })
+    originalBtn.addEventListener('click', () => { modal.close(); pickEditor(false) })
+    isolatedBtn.addEventListener('click', () => { modal.close(); pickEditor(true) })
+    document.body.appendChild(modal.element)
   }
 
   function closeMenu() {
@@ -73,24 +131,12 @@ export function createEditorButton({ project }) {
     if (!host.contains(event.target)) closeMenu()
   }
 
-  mainBtn.addEventListener('click', () => {
-    if (editors.length === 1) {
-      open(editors[0])
-      return
-    }
+  mainBtn.addEventListener('click', async () => {
     if (menu) { closeMenu(); return }
-    menu = document.createElement('div')
-    menu.className = 'editor-menu'
-    for (const editor of editors) {
-      const item = document.createElement('button')
-      item.type = 'button'
-      item.className = 'editor-menu__item'
-      item.textContent = `Abrir ${folderLabel()} no ${editor.label}`
-      item.addEventListener('click', () => { closeMenu(); open(editor) })
-      menu.appendChild(item)
-    }
-    host.appendChild(menu)
-    document.addEventListener('click', onDocClick)
+    await refresh()
+    if (running) pickEditor(isolated)
+    else if (hasDeployment) askFolder()
+    else pickEditor(false)
   })
 
   loadEditors().then(async (list) => {
@@ -101,7 +147,7 @@ export function createEditorButton({ project }) {
     renderLabel()
   })
 
-  // Modo produção pode ligar/desligar na aba Produção sem sair da tela.
+  // Estado muda sem sair da tela: iniciar/parar, ligar modo produção.
   const timer = setInterval(refresh, 3000)
 
   return {
