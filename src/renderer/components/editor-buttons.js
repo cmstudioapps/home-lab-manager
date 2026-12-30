@@ -4,7 +4,8 @@
 // - nada rodando → pergunta qual pasta abrir (cópia só se existir)
 // O rótulo diz o que vai acontecer e o clique reconfere o estado
 // antes de abrir (rótulo velho não abre pasta errada).
-// Com mais de um editor instalado, vira menu (Zed / VS Code / …).
+// Com mais de um editor, vira select bonito: botão principal abre no
+// editor lembrado, setinha troca (Zed / VS Code), escolha fica salva.
 
 import { createButton } from './button.js'
 import { createModal } from './modal.js'
@@ -33,9 +34,22 @@ export function createEditorButton({ project }) {
   let menu = null
   let disposed = false
 
+  const PREF_KEY = 'homelab:preferredEditor'
+  let preferredId = null
+  try { preferredId = localStorage.getItem(PREF_KEY) } catch { /* sem storage, usa o primeiro */ }
+  const chosenEditor = () => editors.find((e) => e.id === preferredId) || editors[0]
+
   const mainBtn = createButton({ label: 'Abrir no editor', variant: 'secondary', icon: icon('pencil') })
+  mainBtn.classList.add('editor-split__main')
+  const chevronBtn = document.createElement('button')
+  chevronBtn.type = 'button'
+  chevronBtn.className = 'btn btn--secondary editor-split__chevron'
+  chevronBtn.title = 'Escolher editor'
+  chevronBtn.setAttribute('aria-label', 'Escolher editor')
+  chevronBtn.innerHTML = icon('chevronDown')
+  chevronBtn.style.display = 'none'
   mainBtn.style.display = 'none'
-  host.appendChild(mainBtn)
+  host.append(mainBtn, chevronBtn)
 
   function folderLabel(ofIsolated) {
     return ofIsolated ? 'cópia isolada' : 'pasta original'
@@ -50,9 +64,9 @@ export function createEditorButton({ project }) {
       return
     }
     mainBtn.title = ''
-    // Nomeia os editores detectados: "Zed", "Zed/VS Code" — nunca o
-    // genérico "editor" quando dá pra dizer qual é.
-    const editorLabel = editors.map((e) => e.label).join('/')
+    // Nomeia o editor escolhido no select — nunca o genérico "editor".
+    const editorLabel = chosenEditor().label
+    chevronBtn.style.display = editors.length > 1 ? '' : 'none'
     if (running) {
       span.textContent = `Abrir ${folderLabel(isolated)} no ${editorLabel}`
     } else if (hasDeployment) {
@@ -90,24 +104,39 @@ export function createEditorButton({ project }) {
   }
 
   function pickEditor(ofIsolated) {
-    if (editors.length === 1) {
-      open(editors[0], ofIsolated)
-      return
-    }
+    open(chosenEditor(), ofIsolated)
+  }
+
+  function openSelect() {
     closeMenu()
     menu = document.createElement('div')
-    menu.className = 'editor-menu'
+    menu.className = 'editor-menu editor-select'
+    menu.setAttribute('role', 'listbox')
     for (const editor of editors) {
       const item = document.createElement('button')
       item.type = 'button'
-      item.className = 'editor-menu__item'
-      item.textContent = `Abrir ${folderLabel(ofIsolated)} no ${editor.label}`
-      item.addEventListener('click', () => { closeMenu(); open(editor, ofIsolated) })
+      item.className = 'editor-menu__item editor-select__item'
+      item.setAttribute('role', 'option')
+      const selected = editor.id === chosenEditor().id
+      item.setAttribute('aria-selected', String(selected))
+      if (selected) item.classList.add('is-selected')
+      item.innerHTML = `<span class="editor-select__check">${selected ? '✓' : ''}</span><span>${editor.label}</span>`
+      item.addEventListener('click', () => {
+        preferredId = editor.id
+        try { localStorage.setItem(PREF_KEY, editor.id) } catch { /* segue sem salvar */ }
+        closeMenu()
+        renderLabel()
+        showToast({ title: `Editor padrão: ${editor.label}` })
+      })
       menu.appendChild(item)
     }
     host.appendChild(menu)
     document.addEventListener('click', onDocClick)
   }
+  chevronBtn.addEventListener('click', (event) => {
+    event.stopPropagation()
+    if (menu) closeMenu(); else openSelect()
+  })
 
   function askFolder() {
     const body = document.createElement('div')
