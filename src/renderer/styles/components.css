@@ -2357,3 +2357,15 @@ select.field__input { cursor: pointer; }
   flex-direction: column;
   gap: var(--space-2);
 }
+
+/* Aba Produção (deploy) */
+.deploy-status { font-size: 15px; font-weight: 600; margin: var(--space-3) 0; }
+.deploy-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0; }
+.deploy-actions .btn { height: 44px; font-size: 15px; font-weight: 600; }
+.deploy-actions .btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.deploy-check-row { display: flex; gap: var(--space-2); align-items: flex-start; padding: 10px 0; cursor: pointer; }
+.deploy-check-row input { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
+.deploy-check-row .settings-row__label, .deploy-check-row .settings-row__hint { display: block; }
+.deploy-db-select { max-width: 320px; }
+.deploy-history-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 10px 0; border-top: 1px solid var(--color-border); }
+.deploy-history-row .btn svg { width: 16px; height: 16px; flex-shrink: 0; }

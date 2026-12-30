@@ -33,6 +33,7 @@ import { spawn } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import * as commandsService from '../projects/commands-service.js'
+import { resolveCommandCwd } from '../deploy/service.js'
 import { getUxSettings } from '../../core/config.js'
 
 /** Ring-buffer cap (lines) kept per command for late subscribers. */
@@ -188,7 +189,10 @@ export function getOutputBuffer(commandId) {
  * @param {object} cmd - row from commands-service.getCommand
  */
 function resolveSpawnOptions(cmd) {
-  const cwd = cmd.cwd || null
+  // Modo produção: roda da cópia congelada do deploy, não da pasta
+  // viva. Sem deploy aplicado, resolveCommandCwd lança com a
+  // instrução de aplicar antes — nunca cai pra pasta original.
+  const cwd = resolveCommandCwd(cmd.projectId, cmd.cwd || null)
   const env = { ...process.env, ...(cmd.env || {}) }
   return { exec: cmd.command, args: cmd.args || [], cwd, env }
 }

@@ -38,6 +38,7 @@ import { createButton } from '../components/button.js'
 import { createDbTree } from '../components/db-tree.js'
 import { createCommandsSection, createCommandsHero, destroyCommandsRegistry } from '../components/commands-section.js'
 import { createActionsSection } from '../components/actions-section.js'
+import { createDeploySection } from '../components/deploy-section.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
@@ -91,6 +92,7 @@ const TAB_IDS = {
   OVERVIEW: 'overview',
   COMMANDS: 'commands',
   ACTIONS: 'actions',
+  DEPLOY: 'deploy',
   LOGS: 'logs',
   SQLITE: 'sqlite',
   JSON: 'json',
@@ -102,6 +104,7 @@ const TABS = [
   { id: TAB_IDS.OVERVIEW, label: 'Visão geral', icon: 'projects' },
   { id: TAB_IDS.COMMANDS, label: 'Comandos', icon: 'terminal' },
   { id: TAB_IDS.ACTIONS, label: 'Ações', icon: 'bolt' },
+  { id: TAB_IDS.DEPLOY, label: 'Produção', icon: 'rocket' },
   { id: TAB_IDS.LOGS, label: 'Logs', icon: 'file' },
   { id: TAB_IDS.SQLITE, label: 'Bancos de dados', icon: 'sqlite' },
   { id: TAB_IDS.JSON, label: 'Arquivos JSON', icon: 'json' },
@@ -276,6 +279,8 @@ export function renderProjectDetailView({ project, onBack }) {
             defaultCwd: project.directory
           })
         }
+      case TAB_IDS.DEPLOY:
+        return createDeploySection({ project, loadDataFileTree })
       case TAB_IDS.LOGS:
         return { element: buildLogsTab() }
       case TAB_IDS.SQLITE:

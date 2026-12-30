@@ -329,6 +329,22 @@ export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, 
   return path.join(snapshotDir, relative)
 }
 
+/**
+ * Cwd efetivo de um comando do projeto: em modo produção, a cópia
+ * congelada; fora dele, o cwd original. É o gancho que
+ * processes/manager.js chama ao iniciar — sem ele o snapshot
+ * existiria mas nunca rodaria.
+ */
+export function resolveCommandCwd(projectId, originalCwd) {
+  const settings = getProjectDeploySettings(projectId)
+  return resolveEffectiveCwd({
+    projectId,
+    projectDirectory: getProjectDirectory(projectId),
+    originalCwd,
+    productionMode: settings.productionMode
+  })
+}
+
 // ---------------------------------------------------------------------
 // Deploy
 // ---------------------------------------------------------------------

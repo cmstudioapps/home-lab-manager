@@ -275,6 +275,20 @@ const api = {
       return () => ipcRenderer.removeListener('projmon:governor', listener)
     }
   },
+  deploy: {
+    // Modo produção/deploy: snapshot congelado por projeto. `projectId`
+    // sempre refere a uma linha persistida de `projects`.
+    getInfo: (projectId) => invoke('deploy:getInfo', projectId),
+    setProductionMode: (projectId, enabled) => invoke('deploy:setProductionMode', projectId, enabled),
+    setIncludeJson: (projectId, enabled) => invoke('deploy:setIncludeJson', projectId, enabled),
+    setIncludeSqlite: (projectId, enabled) => invoke('deploy:setIncludeSqlite', projectId, enabled),
+    setProductionDbSource: (projectId, dbPath) => invoke('deploy:setProductionDbSource', projectId, dbPath),
+    hasPendingChanges: (projectId) => invoke('deploy:hasPendingChanges', projectId),
+    run: (projectId) => invoke('deploy:run', projectId),
+    listHistory: (projectId) => invoke('deploy:listHistory', projectId),
+    rollback: (projectId, snapshotId) => invoke('deploy:rollback', projectId, snapshotId),
+    exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName)
+  },
   monitors: {
     list: () => ipcRenderer.invoke("monitors:list"),
     create: (input) => ipcRenderer.invoke("monitors:create", input),

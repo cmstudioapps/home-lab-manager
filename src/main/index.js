@@ -23,6 +23,7 @@ import { buildAutomationsHandlers } from './modules/automations/handlers.js'
 import * as automationsScheduler from './modules/automations/scheduler.js'
 import { buildProjmonHandlers } from './modules/projmon/handlers.js'
 import { buildUrlMonitorHandlers } from './modules/url-monitor/handlers.js'
+import { buildDeployHandlers } from './modules/deploy/handlers.js'
 import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
 import * as projmonGovernor from './modules/projmon/governor.js'
@@ -280,6 +281,7 @@ async function bootstrap() {
   registerHandlers(buildAutomationsHandlers())
   registerHandlers(buildProjmonHandlers())
   registerHandlers(buildUrlMonitorHandlers())
+  registerHandlers(buildDeployHandlers())
   startUrlMonitors()
   wireNativeThemeBroadcast()
   wireProcessEventsBroadcast()
