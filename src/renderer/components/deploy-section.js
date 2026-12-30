@@ -137,7 +137,8 @@ export function createDeploySection({ project, loadDataFileTree }) {
 
   const actionsRow = document.createElement('div')
   actionsRow.className = 'deploy-actions'
-  const applyBtn = createButton({ label: 'Aplicar alterações', variant: 'primary', icon: icon('rocket') })
+  const applyBtn = createButton({ label: 'Verificando alterações…', variant: 'secondary', icon: icon('rocket') })
+  applyBtn.disabled = true
   const exportBtn = createButton({ label: 'Exportar versão aplicada', variant: 'secondary', icon: icon('archiveBox') })
   actionsRow.append(applyBtn, exportBtn)
   card.appendChild(actionsRow)
@@ -145,12 +146,12 @@ export function createDeploySection({ project, loadDataFileTree }) {
   const includeJson = checkRow({
     label: 'Trazer arquivos JSON no deploy',
     hint: 'Desmarcado: JSON de dados fica fora da cópia (package.json sempre vai).',
-    onChange: async (enabled) => (await window.api.deploy.setIncludeJson(project.id, enabled)).deployIncludeJson
+    onChange: async (enabled) => { const v = (await window.api.deploy.setIncludeJson(project.id, enabled)).deployIncludeJson; refresh(); return v }
   })
   const includeSqlite = checkRow({
     label: 'Trazer banco SQLite no deploy',
     hint: 'Desmarcado: bancos .db/.sqlite ficam fora da cópia, exceto o banco de produção abaixo.',
-    onChange: async (enabled) => (await window.api.deploy.setIncludeSqlite(project.id, enabled)).deployIncludeSqlite
+    onChange: async (enabled) => { const v = (await window.api.deploy.setIncludeSqlite(project.id, enabled)).deployIncludeSqlite; refresh(); return v }
   })
   card.append(includeJson.row, includeSqlite.row)
 
@@ -220,6 +221,15 @@ export function createDeploySection({ project, loadDataFileTree }) {
         statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}. Nenhuma alteração pendente.`
       }
       exportBtn.disabled = busy || !info.hasDeployment
+      // Botão só chama pra ação quando há o que aplicar: nunca aplicado
+      // ou alteração pendente de verdade. Sem pendência ele vira estado.
+      const canApply = !info.hasDeployment || pending.pending
+      applyBtn.disabled = busy || !canApply
+      applyBtn.classList.toggle('btn--primary', canApply)
+      applyBtn.classList.toggle('btn--secondary', !canApply)
+      applyBtn.querySelector('span:last-child').textContent = canApply
+        ? (info.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
+        : '✓ Tudo aplicado'
 
       await refreshDbSelect(info.productionDbSourcePath)
       renderHistory(history)
@@ -301,7 +311,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
         } catch (err) {
           showToast({ title: 'Não foi possível voltar', text: err?.message || 'Tente novamente.', variant: 'warn' })
         } finally {
-          setBusy(false, 'Aplicar alterações')
+          setBusy(false)
           refresh()
         }
       })
@@ -319,7 +329,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
     } catch (err) {
       showToast({ title: 'Não foi possível aplicar', text: err?.message || 'Tente novamente.', variant: 'warn' })
     } finally {
-      setBusy(false, 'Aplicar alterações')
+      setBusy(false)
       refresh()
     }
   })

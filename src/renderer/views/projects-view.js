@@ -40,16 +40,17 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   header.className = 'view-header'
   header.innerHTML = `
     <div>
-      <h1 class="view-header__title">Projetos</h1>
-      <p class="view-header__subtitle">Organize e controle os serviços do seu homelab.</p>
+      <div class="home-eyebrow">Seus projetos</div>
+      <h1 class="view-header__title home-summary" id="home-summary">Carregando…</h1>
+      <p class="view-header__subtitle" id="home-summary-sub">Um instante.</p>
     </div>
   `
 
   const actions = document.createElement('div')
   actions.className = 'view-header__actions'
 
-  const pickBtn = createButton({ label: 'Selecionar pasta', variant: 'secondary', icon: icon('folder') })
-  const manualBtn = createButton({ label: 'Cadastrar manualmente', variant: 'primary', icon: icon('plus') })
+  const pickBtn = createButton({ label: 'Adicionar projeto', variant: 'primary', icon: icon('plus') })
+  const manualBtn = createButton({ label: 'Cadastrar manualmente', variant: 'ghost' })
 
   actions.appendChild(pickBtn)
   actions.appendChild(manualBtn)
@@ -58,7 +59,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
 
   const dropzone = document.createElement('div')
   dropzone.className = 'projects-dropzone'
-  dropzone.textContent = 'Arraste uma pasta de projeto aqui para adicioná-la'
+  dropzone.textContent = 'Ou arraste uma pasta pra cá para adicionar'
   section.appendChild(dropzone)
 
   // ---- Search + status filter bar --------------------------------------
@@ -175,7 +176,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
       return
     }
 
-    toolbar.style.display = ''
+    toolbar.style.display = projects.length > 6 ? '' : 'none'
     renderFilteredGrid()
     void refreshLiveStatuses(projects)
   }
@@ -199,7 +200,11 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
     if (lastProjects.length === 0) return
 
     const query = searchInput.value.trim().toLowerCase()
-    const visible = lastProjects.filter((p) => matchesSearch(p, query) && matchesFilter(p))
+    const ordem = { error: 0, running: 1, stopped: 2 }
+    const visible = lastProjects
+      .filter((p) => matchesSearch(p, query) && matchesFilter(p))
+      .sort((a, b) => (ordem[liveStatusByProject.get(a.id) ?? a.status] ?? 2) - (ordem[liveStatusByProject.get(b.id) ?? b.status] ?? 2) || a.name.localeCompare(b.name))
+    atualizarResumo()
 
     gridHost.replaceChildren()
 
@@ -244,6 +249,30 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
     requestAnimationFrame(() => grid.classList.add('is-entered'))
   }
 
+  // A home responde uma pergunta só: está tudo no ar?
+  function atualizarResumo() {
+    const title = section.querySelector('#home-summary')
+    const sub = section.querySelector('#home-summary-sub')
+    if (!title || lastProjects.length === 0) return
+    const sts = lastProjects.map((p) => liveStatusByProject.get(p.id) ?? p.status)
+    const noAr = sts.filter((x) => x === 'running').length
+    const erro = sts.filter((x) => x === 'error').length
+    const parados = sts.length - noAr - erro
+    if (erro > 0) {
+      title.textContent = erro === 1 ? '⚠ 1 projeto com problema' : `⚠ ${erro} projetos com problema`
+      sub.textContent = 'Abra o projeto marcado em vermelho para ver o que aconteceu.'
+    } else if (noAr === sts.length) {
+      title.textContent = sts.length === 1 ? 'Seu projeto está no ar' : `Tudo no ar — ${noAr} projetos`
+      sub.textContent = 'Nada precisa da sua atenção agora.'
+    } else if (noAr > 0) {
+      title.textContent = `${noAr} no ar · ${parados} parado${parados === 1 ? '' : 's'}`
+      sub.textContent = 'Clique em Iniciar num card, ou abra o projeto para ver tudo dele.'
+    } else {
+      title.textContent = 'Nada no ar agora'
+      sub.textContent = 'Clique em Iniciar num card para ligar um projeto.'
+    }
+  }
+
   // Status de cada card derivado dos processos ao vivo (o campo
   // persistido project.status fica defasado e mostrava Parado com
   // o comando executando).
@@ -286,6 +315,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   async function handleStartCommand(project, cmd, cardEl) {
     try {
       await window.api.processes.start(cmd.id)
+      showToast({ title: `${project.name} iniciando`, text: 'O card mostra quando estiver no ar.' })
     } catch (err) {
       console.error('processes:start failed', err)
       showToast({ title: `Falha ao iniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
@@ -297,6 +327,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   async function handleStopCommand(project, cmd, cardEl) {
     try {
       await window.api.processes.stop(cmd.id)
+      showToast({ title: `${project.name} parando` })
     } catch (err) {
       console.error('processes:stop failed', err)
       showToast({ title: `Falha ao parar "${cmd.label}"`, text: err.message, variant: 'warn' })
@@ -308,6 +339,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   async function handleRestartCommand(project, cmd, cardEl) {
     try {
       await window.api.processes.restart(cmd.id)
+      showToast({ title: `${project.name} reiniciando` })
     } catch (err) {
       console.error('processes:restart failed', err)
       showToast({ title: `Falha ao reiniciar "${cmd.label}"`, text: err.message, variant: 'warn' })

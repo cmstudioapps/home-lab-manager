@@ -110,48 +110,58 @@ export function createProjectCard({
 
   const identity = document.createElement('div')
   identity.className = 'project-card__identity'
-
   const nameEl = document.createElement('div')
   nameEl.className = 'project-card__name'
   nameEl.textContent = project.name
   identity.appendChild(nameEl)
-
-  const dirEl = document.createElement('div')
-  dirEl.className = 'project-card__dir'
-  dirEl.textContent = project.directory
-  dirEl.title = project.directory
-  identity.appendChild(dirEl)
-
   top.appendChild(identity)
+
+  // Ações raras (pasta/editar/remover) atrás do ⋯ — o card responde só
+  // "está no ar?" e oferece um botão. Nada de caminho/badge técnico aqui;
+  // isso mora dentro do projeto.
+  const menuWrap = document.createElement('div')
+  menuWrap.className = 'project-card__menu-wrap'
+  const menuBtn = document.createElement('button')
+  menuBtn.type = 'button'
+  menuBtn.className = 'icon-btn project-card__menu-btn'
+  menuBtn.textContent = '⋯'
+  menuBtn.setAttribute('aria-label', `Mais ações de ${project.name}`)
+  menuBtn.setAttribute('aria-haspopup', 'true')
+  menuBtn.setAttribute('aria-expanded', 'false')
+  const menu = document.createElement('div')
+  menu.className = 'project-card__run-menu-list project-card__menu-list'
+  menu.hidden = true
+  for (const [label, fn] of [['Abrir pasta', onOpenFolder], ['Editar', onEdit], ['Remover', onDelete]]) {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = 'project-card__run-menu-item'
+    item.textContent = label
+    item.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); fn(project) })
+    menu.appendChild(item)
+  }
+  function closeMenu() {
+    menu.hidden = true
+    menuBtn.setAttribute('aria-expanded', 'false')
+    document.removeEventListener('click', onDoc, true)
+  }
+  function onDoc(e) { if (!menuWrap.contains(e.target)) closeMenu() }
+  menuBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (menu.hidden) {
+      menu.hidden = false
+      menuBtn.setAttribute('aria-expanded', 'true')
+      document.addEventListener('click', onDoc, true)
+    } else closeMenu()
+  })
+  menuWrap.append(menuBtn, menu)
+  top.appendChild(menuWrap)
   el.appendChild(top)
 
-  const meta = document.createElement('div')
-  meta.className = 'project-card__meta'
-
-  const statusPill = document.createElement('span')
-  statusPill.className = `project-status project-status--${status}`
-  statusPill.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[status] ?? status}`
-  meta.appendChild(statusPill)
-
-  if (project.tech) {
-    const techBadge = document.createElement('span')
-    techBadge.className = 'project-card__badge'
-    techBadge.textContent = project.tech
-    meta.appendChild(techBadge)
-  }
-
-  if (project.port) {
-    const portBadge = document.createElement('span')
-    portBadge.className = 'project-card__badge'
-    portBadge.textContent = `:${project.port}`
-    meta.appendChild(portBadge)
-  }
-
-  el.appendChild(meta)
-
+  el.classList.add(`project-card--${status}`)
   const frase = document.createElement('div')
-  frase.className = 'project-card__frase'
-  frase.textContent = fraseDeEstado(commands, processInfoByCommand)
+  frase.className = `project-card__frase project-card__frase--${status}`
+  frase.innerHTML = `<span class="project-card__dot"></span><span></span>`
+  frase.querySelector('span:last-child').textContent = fraseDeEstado(commands, processInfoByCommand)
   el.appendChild(frase)
 
   // ---- Inline run controls -------------------------------------------
@@ -190,43 +200,16 @@ export function createProjectCard({
     el.appendChild(runRow)
   } else {
     el.classList.add('project-card--no-runnable')
-    el.title = 'Configure um comando para executar'
+    const hint = document.createElement('div')
+    hint.className = 'project-card__no-command'
+    hint.textContent = 'Sem comando configurado — abra o projeto para criar um.'
+    el.appendChild(hint)
   }
 
-  const actions = document.createElement('div')
-  actions.className = 'project-card__actions'
-
-  const openFolderBtn = document.createElement('button')
-  openFolderBtn.type = 'button'
-  openFolderBtn.className = 'btn btn--ghost'
-  openFolderBtn.innerHTML = `${icon('folder')}<span>Abrir pasta</span>`
-  openFolderBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    onOpenFolder(project)
-  })
-  actions.appendChild(openFolderBtn)
-
-  const editBtn = document.createElement('button')
-  editBtn.type = 'button'
-  editBtn.className = 'btn btn--ghost'
-  editBtn.innerHTML = `${icon('pencil')}<span>Editar</span>`
-  editBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    onEdit(project)
-  })
-  actions.appendChild(editBtn)
-
-  const deleteBtn = document.createElement('button')
-  deleteBtn.type = 'button'
-  deleteBtn.className = 'btn btn--ghost'
-  deleteBtn.innerHTML = `${icon('trash')}<span>Remover</span>`
-  deleteBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    onDelete(project)
-  })
-  actions.appendChild(deleteBtn)
-
-  el.appendChild(actions)
+  const openHint = document.createElement('div')
+  openHint.className = 'project-card__open-hint'
+  openHint.innerHTML = `<span>Abrir projeto</span>${icon('chevronRight')}`
+  el.appendChild(openHint)
 
   el.addEventListener('click', () => onOpen(project))
 

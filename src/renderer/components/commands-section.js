@@ -472,47 +472,74 @@ function renderRunControls({ cmd, registry, compact = false }) {
   const actions = document.createElement('div')
   actions.className = 'run-controls__actions'
 
-  const startBtn = createButton({ label: 'Iniciar', variant: 'primary', icon: icon('play') })
-  startBtn.disabled = isRunning || !cmd.enabled
-  startBtn.addEventListener('click', async () => {
-    startBtn.disabled = true
-    try {
-      await registry.start(cmd)
-      showToast({ title: `"${cmd.label}" iniciado` })
-    } catch {
-      startBtn.disabled = false
+  if (compact) {
+    const toggle = createButton({
+      label: isRunning ? 'Parar' : 'Iniciar',
+      variant: isRunning ? 'secondary' : 'primary',
+      icon: icon(isRunning ? 'stopCircle' : 'play')
+    })
+    toggle.classList.add('run-toggle-btn')
+    toggle.disabled = !cmd.enabled
+    toggle.addEventListener('click', async () => {
+      toggle.disabled = true
+      toggle.querySelector('span:last-child').textContent = isRunning ? 'Parando…' : 'Iniciando…'
+      try {
+        if (isRunning) { await registry.stop(cmd); showToast({ title: `"${cmd.label}" parado` }) }
+        else { await registry.start(cmd); showToast({ title: `"${cmd.label}" iniciando` }) }
+      } catch { toggle.disabled = false }
+    })
+    actions.appendChild(toggle)
+    if (isRunning) {
+      const rb = createButton({ label: 'Reiniciar', variant: 'ghost', icon: icon('refreshCw') })
+      rb.addEventListener('click', async () => {
+        rb.disabled = true
+        try { await registry.restart(cmd); showToast({ title: `"${cmd.label}" reiniciando` }) }
+        catch { rb.disabled = false }
+      })
+      actions.appendChild(rb)
     }
-  })
-  actions.appendChild(startBtn)
+  } else {
+    const startBtn = createButton({ label: 'Iniciar', variant: 'primary', icon: icon('play') })
+    startBtn.disabled = isRunning || !cmd.enabled
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true
+      try {
+        await registry.start(cmd)
+        showToast({ title: `"${cmd.label}" iniciado` })
+      } catch {
+        startBtn.disabled = false
+      }
+    })
+    actions.appendChild(startBtn)
 
-  const stopBtn = createButton({ label: 'Parar', variant: 'secondary', icon: icon('stopCircle') })
-  stopBtn.disabled = !isRunning
-  stopBtn.addEventListener('click', async () => {
-    stopBtn.disabled = true
-    try {
-      await registry.stop(cmd)
-      showToast({ title: `"${cmd.label}" parado` })
-    } catch {
-      stopBtn.disabled = false
-    }
-  })
-  actions.appendChild(stopBtn)
+    const stopBtn = createButton({ label: 'Parar', variant: 'secondary', icon: icon('stopCircle') })
+    stopBtn.disabled = !isRunning
+    stopBtn.addEventListener('click', async () => {
+      stopBtn.disabled = true
+      try {
+        await registry.stop(cmd)
+        showToast({ title: `"${cmd.label}" parado` })
+      } catch {
+        stopBtn.disabled = false
+      }
+    })
+    actions.appendChild(stopBtn)
 
-  const restartBtn = createButton({ label: 'Reiniciar', variant: 'secondary', icon: icon('refreshCw') })
-  restartBtn.disabled = !cmd.enabled
-  restartBtn.addEventListener('click', async () => {
-    restartBtn.disabled = true
-    try {
-      await registry.restart(cmd)
-      showToast({ title: `"${cmd.label}" reiniciado` })
-    } catch {
-      // error toast already shown by registry.restart
-    } finally {
-      restartBtn.disabled = false
-    }
-  })
-  actions.appendChild(restartBtn)
-
+    const restartBtn = createButton({ label: 'Reiniciar', variant: 'secondary', icon: icon('refreshCw') })
+    restartBtn.disabled = !cmd.enabled
+    restartBtn.addEventListener('click', async () => {
+      restartBtn.disabled = true
+      try {
+        await registry.restart(cmd)
+        showToast({ title: `"${cmd.label}" reiniciado` })
+      } catch {
+        // error toast already shown by registry.restart
+      } finally {
+        restartBtn.disabled = false
+      }
+    })
+    actions.appendChild(restartBtn)
+  }
   row.appendChild(actions)
 
   if (!cmd.enabled) {
@@ -544,8 +571,8 @@ export function createCommandsHero({ project, onGoToCommands }) {
   titleRow.className = 'section-title-row'
   titleRow.innerHTML = `
     <div>
-      <div class="section-title">Executar</div>
-      <div class="section-hint">Inicie, pare ou reinicie os comandos deste projeto sem sair da visão geral.</div>
+      <div class="section-title">Servidor</div>
+      <div class="section-hint">Um botão por comando. O resto fica nas abas.</div>
     </div>
   `
   card.appendChild(titleRow)

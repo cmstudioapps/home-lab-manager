@@ -103,15 +103,14 @@ const TAB_IDS = {
 const TABS = [
   { id: TAB_IDS.OVERVIEW, label: 'Visão geral', icon: 'projects' },
   { id: TAB_IDS.COMMANDS, label: 'Comandos', icon: 'terminal' },
-  { id: TAB_IDS.ACTIONS, label: 'Ações', icon: 'bolt' },
   { id: TAB_IDS.DEPLOY, label: 'Produção', icon: 'rocket' },
-  { id: TAB_IDS.LOGS, label: 'Logs', icon: 'file' },
+  { separator: true },
   { id: TAB_IDS.SQLITE, label: 'Bancos de dados', icon: 'sqlite' },
   { id: TAB_IDS.JSON, label: 'Arquivos JSON', icon: 'json' },
   { id: TAB_IDS.TERMINAL, label: 'Terminal', icon: 'terminal' },
-  // Stub only — a second pass fills this in with per-project resource
-  // charts + RAM governor settings (window.api.projmon.*). Keep this
-  // entry last and don't remove the marker below.
+  { separator: true },
+  { id: TAB_IDS.ACTIONS, label: 'Ações', icon: 'bolt' },
+  { id: TAB_IDS.LOGS, label: 'Logs', icon: 'file' },
   { id: TAB_IDS.MONITOR, label: 'Monitor', icon: 'monitor' }
 ]
 
@@ -216,6 +215,12 @@ export function renderProjectDetailView({ project, onBack }) {
   function renderTabBar() {
     tabBar.replaceChildren()
     for (const tab of TABS) {
+      if (tab.separator) {
+        const sep = document.createElement('span')
+        sep.className = 'detail-tab-sep'
+        tabBar.appendChild(sep)
+        continue
+      }
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'detail-tab' + (tab.id === activeTabId ? ' is-active' : '')
@@ -300,45 +305,21 @@ export function renderProjectDetailView({ project, onBack }) {
   function buildOverviewTab() {
     const wrap = document.createElement('div')
 
-    const infoCard = document.createElement('div')
-    infoCard.className = 'card'
-    infoCard.innerHTML = `
-      <div class="detail-info-grid">
-        <div class="detail-info-item">
-          <div class="detail-info-item__label">Status</div>
-          <div class="detail-info-item__value">
-            <span class="project-status project-status--stopped" id="project-live-status">
-              <span class="project-status__dot"></span>Parado
-            </span>
-          </div>
-        </div>
-        <div class="detail-info-item">
-          <div class="detail-info-item__label">Processos ao vivo</div>
-          <div class="detail-info-item__value" id="live-process-summary">
-            <span class="project-status project-status--stopped"><span class="project-status__dot"></span>Nenhum em execução</span>
-          </div>
-        </div>
-        <div class="detail-info-item">
-          <div class="detail-info-item__label">Tecnologia</div>
-          <div class="detail-info-item__value">${escapeHtml(project.tech || '—')}</div>
-        </div>
-        <div class="detail-info-item">
-          <div class="detail-info-item__label">Porta</div>
-          <div class="detail-info-item__value">${project.port ? `:${project.port}` : '—'}</div>
-        </div>
-        <div class="detail-info-item">
-          <div class="detail-info-item__label">Diretório</div>
-          <div class="detail-info-item__value">${escapeHtml(project.directory)}</div>
-        </div>
-      </div>
-    `
-    wrap.appendChild(infoCard)
-
-    const heroWrap = document.createElement('div')
-    heroWrap.style.marginTop = 'var(--space-5)'
+    // Primeiro o que importa: ligar/desligar. Detalhe técnico depois, pequeno.
     const hero = createCommandsHero({ project, onGoToCommands: () => switchTab(TAB_IDS.COMMANDS) })
-    heroWrap.appendChild(hero.element)
-    wrap.appendChild(heroWrap)
+    wrap.appendChild(hero.element)
+
+    const infoCard = document.createElement('div')
+    infoCard.className = 'card detail-details'
+    infoCard.innerHTML = `
+      <div class="detail-details__row"><span>Estado</span><strong id="live-process-summary">Verificando…</strong></div>
+      <div class="detail-details__row"><span>Pasta</span><code>${escapeHtml(project.directory)}</code></div>
+      ${project.tech ? `<div class="detail-details__row"><span>Tecnologia</span><strong>${escapeHtml(project.tech)}</strong></div>` : ''}
+      ${project.port ? `<div class="detail-details__row"><span>Porta</span><strong>:${project.port}</strong></div>` : ''}
+    `
+    infoCard.style.marginTop = 'var(--space-4)'
+    wrap.appendChild(infoCard)
+    const liveSummaryEl = infoCard.querySelector('#live-process-summary')
 
     const dbSectionWrap = document.createElement('div')
     dbSectionWrap.style.marginTop = 'var(--space-5)'
@@ -352,9 +333,7 @@ export function renderProjectDetailView({ project, onBack }) {
       <div>
         <div class="section-title">Arquivos de dados</div>
         <div class="section-hint">
-          Somente leitura — mostra os arquivos .db, .sqlite, .sqlite3 e .json
-          dentro do projeto. Clique em um arquivo para abri-lo na aba
-          "Bancos de dados" ou "Arquivos JSON".
+          Clique num arquivo para abrir na aba dele.
         </div>
       </div>
     `
@@ -371,8 +350,6 @@ export function renderProjectDetailView({ project, onBack }) {
     // concept from the persisted `project.status` field (which the user
     // sets manually). "Em execução" here means at least one of this
     // project's commands has a running child process right now.
-    const liveSummaryEl = infoCard.querySelector('#live-process-summary')
-    const statusPillEl = infoCard.querySelector("#project-live-status")
 
     async function refreshLiveSummary() {
       let commands = []
@@ -402,12 +379,8 @@ export function renderProjectDetailView({ project, onBack }) {
         label = 'Encerrou inesperadamente'
       }
 
-      liveSummaryEl.innerHTML = `<span class="project-status project-status--${cls}"><span class="project-status__dot"></span>${label}</span>`
-      // Campo STATUS acompanha o mesmo estado ao vivo do resumo.
-      if (statusPillEl) {
-        statusPillEl.className = `project-status project-status--${cls}`
-        statusPillEl.innerHTML = `<span class="project-status__dot"></span>${STATUS_LABEL[cls] ?? cls}`
-      }
+      liveSummaryEl.textContent = cls === 'running' ? `● No ar (${label})` : cls === 'error' ? '● Caiu — veja os logs na aba Comandos' : '○ Parado'
+      liveSummaryEl.className = `detail-state detail-state--${cls}`
     }
 
     refreshLiveSummary()

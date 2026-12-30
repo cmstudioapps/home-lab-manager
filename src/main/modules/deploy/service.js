@@ -27,6 +27,7 @@ import Database from 'better-sqlite3'
 import fsSync from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { getDb } from '../../core/db.js'
 
 // ---------------------------------------------------------------------
@@ -350,18 +351,28 @@ export function resolveCommandCwd(projectId, originalCwd) {
 // ---------------------------------------------------------------------
 
 /** Bounded directory walk for the "pending changes since last deploy?"
- * heuristic — same depth/entry-budget spirit as the data-file scanner,
- * since node_modules-sized trees could otherwise make this expensive. */
+ * check. Digest over relative path + size + content (small files), so
+ * touching a file (mtime only) is NOT a pending change, and files the
+ * running server writes inside the snapshot never count: deploy stores
+ * this digest of the LIVE folder in current-meta.json and pending =
+ * live digest differs from that baseline. node_modules is skipped
+ * (npm install still shows via package.json/package-lock.json) and so
+ * are excluded JSON/SQLite data files and the designated production
+ * db (it travels via its own WAL-safe snapshot). */
 const FINGERPRINT_MAX_ENTRIES = 20000
-const SKIP_DIR_NAMES = new Set(['.git'])
+const FINGERPRINT_HASH_MAX_BYTES = 1024 * 1024
+const SKIP_DIR_NAMES = new Set(['.git', 'node_modules'])
 
 async function fingerprint(rootDir, settings) {
+  const hash = createHash('sha256')
   let fileCount = 0
   let totalSize = 0
-  let maxMtimeMs = 0
   let budget = 0
+  const dbRel = settings?.productionDbSourcePath && settings?.projectDirectory
+    ? path.relative(settings.projectDirectory, settings.productionDbSourcePath)
+    : null
 
-  async function walk(dir) {
+  async function walk(dir, relBase) {
     if (budget > FINGERPRINT_MAX_ENTRIES) return
     let entries
     try {
@@ -369,54 +380,46 @@ async function fingerprint(rootDir, settings) {
     } catch {
       return
     }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       if (budget > FINGERPRINT_MAX_ENTRIES) return
       budget += 1
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name
       if (entry.isDirectory()) {
         if (SKIP_DIR_NAMES.has(entry.name)) continue
-        await walk(path.join(dir, entry.name))
+        await walk(path.join(dir, entry.name), rel)
         continue
       }
-      if (entry.isFile()) {
-        if (settings && isDataFileExcluded(entry.name, settings)) continue
-        try {
-          const stat = await fs.stat(path.join(dir, entry.name))
-          fileCount += 1
-          totalSize += stat.size
-          if (stat.mtimeMs > maxMtimeMs) maxMtimeMs = stat.mtimeMs
-        } catch {
-          // Unreadable/raced away — skip.
-        }
-      }
+      if (!entry.isFile()) continue
+      if (settings && isDataFileExcluded(entry.name, settings)) continue
+      if (dbRel && (rel === dbRel || rel.startsWith(`${dbRel}-`))) continue
+      try {
+        const full = path.join(dir, entry.name)
+        const stat = await fs.stat(full)
+        fileCount += 1
+        totalSize += stat.size
+        hash.update(`${rel}\0${stat.size}\0`)
+        if (stat.size <= FINGERPRINT_HASH_MAX_BYTES) hash.update(await fs.readFile(full))
+        else hash.update(String(Math.round(stat.mtimeMs)))
+        hash.update('\0')
+      } catch { /* raced away */ }
     }
   }
 
-  await walk(rootDir)
-  return { fileCount, totalSize, maxMtimeMs, truncated: budget > FINGERPRINT_MAX_ENTRIES }
+  await walk(rootDir, '')
+  return { digest: hash.digest('hex'), fileCount, totalSize, truncated: budget > FINGERPRINT_MAX_ENTRIES }
 }
 
-/**
- * Cheap on-demand heuristic for "has the live directory changed since
- * the last deploy?" — compares file count / total size / newest mtime
- * between the live directory and the frozen snapshot, rather than
- * hashing every byte (which would be far too slow for node_modules-
- * sized project trees). Not cryptographically exact, but more than
- * enough to drive a UI hint.
- * @param {number} projectId
- */
 export async function hasPendingChanges(projectId) {
   if (!hasDeployment(projectId)) return { deployed: false, pending: false }
   const directory = getProjectDirectory(projectId)
-  const settings = getProjectDeploySettings(projectId)
-  const [live, deployed] = await Promise.all([
-    fingerprint(directory, settings),
-    fingerprint(currentSnapshotDir(projectId), settings)
-  ])
-  const pending =
-    live.fileCount !== deployed.fileCount ||
-    live.totalSize !== deployed.totalSize ||
-    live.maxMtimeMs > deployed.maxMtimeMs
-  return { deployed: true, pending }
+  const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory }
+  const live = await fingerprint(directory, settings)
+  const baseline = readMetaSync(currentMetaPath(projectId))?.sourceFingerprint?.digest
+  if (baseline) return { deployed: true, pending: live.digest !== baseline }
+  // Deploy antigo, sem baseline gravado: compara com o snapshot.
+  const deployed = await fingerprint(currentSnapshotDir(projectId), settings)
+  return { deployed: true, pending: live.digest !== deployed.digest }
 }
 
 const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3']
@@ -542,7 +545,9 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
   }
 
+  const sourceFingerprint = await fingerprint(directory, { ...settings, projectDirectory: directory })
   const meta = {
+    sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
     id: newSnapshotId(),
     deployedAt: new Date().toISOString(),
     hasProductionDb: Boolean(productionDbSourcePath),
