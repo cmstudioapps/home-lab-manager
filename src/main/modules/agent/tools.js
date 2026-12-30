@@ -1,9 +1,12 @@
 // Ferramentas do agente, escopo = projeto atual, validação no main.
-// O que ele PODE (ordem do Caio): rodar comando (com confirmação),
-// ver/ativar/desativar modo isolado, RAM/CPU/rede, iniciar/parar
-// servidor e comandos, ler arquivos, buscar no banco isolado e no da
-// pasta original. O que NÃO pode: alterar arquivo — não existe tool
-// de escrita, banco é somente leitura, comando que escreve é barrado.
+// O que ele PODE (ordem do Caio): rodar comando de diagnóstico (com
+// confirmação), ver/ativar/desativar modo isolado, RAM/CPU/rede,
+// iniciar/parar servidor e comandos, ler arquivos, buscar no banco
+// isolado e no da pasta original. O que NÃO pode: alterar arquivo —
+// não existe tool de escrita, banco é somente leitura e comando é
+// allowlist de diagnóstico sem shell (guards.js), então escrita é
+// impossível por construção. Caminho é validado pelo realpath:
+// symlink pra fora do projeto é recusado.
 
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
@@ -15,7 +18,7 @@ import * as processManager from '../processes/manager.js'
 import * as deploy from '../deploy/service.js'
 import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
-import { blockedCommandReason, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
+import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
@@ -217,21 +220,38 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
 
     async rodar_comando(params) {
       const comando = String(params?.comando ?? '').trim()
-      const blocked = blockedCommandReason(comando)
-      if (blocked) return blocked
+      // Allowlist de diagnóstico, sem shell: escrita impossível por
+      // construção (nada de interpretador/redirecionamento/cadeia).
+      const parsed = parseDiagnosticCommand(comando)
+      if (parsed.error) return parsed.error
       // Pasta decidida ANTES de confirmar: o selo do cartão mostra
       // exatamente onde o comando vai rodar.
       const settings = deploy.getProjectDeploySettings(projectId)
       const isolada = settings.productionMode && deploy.hasDeployment(projectId)
       const cwd = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
+      // Argumento-caminho só dentro do projeto, pelo caminho real
+      // (symlink pra fora é recusado) e reescrito pro caminho real.
+      const args = [...parsed.args]
+      for (const i of parsed.pathArgs) {
+        try {
+          args[i] = resolveInside(cwd, args[i])
+        } catch (err) {
+          return err.message
+        }
+      }
       const approved = await ctx.requestConfirm({
-        comando,
+        comando: [parsed.file, ...args].join(' '),
         titulo: 'O Boby quer rodar este comando:',
         pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
       })
       if (!approved) return 'O usuário NÃO aprovou esse comando. Não rode de novo sem ele pedir.'
       return await new Promise((resolve) => {
-        const child = spawn(comando, { cwd, shell: true, env: { ...process.env } })
+        const child = spawn(parsed.file, args, {
+          cwd,
+          shell: false,
+          // Ambiente mínimo: nada de vazar chave/token do processo.
+          env: { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG, TERM: 'dumb', GIT_PAGER: 'cat', PAGER: 'cat' }
+        })
         let out = ''
         const timer = setTimeout(() => {
           child.kill('SIGKILL')
@@ -260,8 +280,10 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     async ler_arquivo(params) {
       const root = rootFor(project, params?.onde)
       const resolved = resolveInside(root, params?.caminho)
-      const relative = path.relative(root, resolved)
-      if (isSecretPath(relative)) return 'Arquivo de segredo — não leio nem mostro esse tipo de arquivo.'
+      // Segredo pelo caminho REAL: symlink com nome inocente apontando
+      // pra .env dentro do projeto também é recusado.
+      const relative = path.relative(resolveInside(root, '.'), resolved)
+      if (isSecretPath(relative) || isSecretPath(String(params?.caminho ?? ''))) return 'Arquivo de segredo — não leio nem mostro esse tipo de arquivo.'
       const stat = await fs.stat(resolved)
       if (!stat.isFile()) return 'Isso é uma pasta, não um arquivo. Usa listar_arquivos.'
       if (stat.size > MAX_FILE_BYTES * 4) return `Arquivo grande demais (${stat.size} bytes). Pede um trecho ou outro arquivo.`
@@ -278,8 +300,11 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       const hits = []
       for (const relative of files) {
         if (hits.length >= 40 || isSecretPath(relative)) continue
-        const full = path.join(root, relative)
+        let full
         try {
+          // Realpath por arquivo: walk já pula symlink, mas a corrida
+          // validação/leitura não pode abrir caminho pra fora.
+          full = resolveInside(root, relative)
           const stat = await fs.stat(full)
           if (stat.size > 262144) continue
           const lines = (await fs.readFile(full, 'utf8')).split('\n')
@@ -435,7 +460,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!recursos]] — RAM e CPU do projeto, CPU/RAM/rede do sistema
 - [[!iniciar_servidor]] / [[!parar_servidor]] / [[!reiniciar_servidor]] — comando principal; ou {"comandoId": 3} pra um específico
 - [[!logs_servidor]] — últimas linhas de saída do servidor
-- [[!rodar_comando:{"comando":"ls -la"}]] — roda no terminal do projeto; o usuário confirma antes na tela
+- [[!rodar_comando:{"comando":"ls -la"}]] — SÓ diagnóstico da lista (ls, pwd, df -h, free -h, ps, ss, git status/log/diff --stat, npm ls, node -v…), sem shell; o usuário confirma antes na tela
 - [[!listar_arquivos:{"onde":"original"}]] — onde: "original" ou "isolado"; aceita "pasta"
 - [[!ler_arquivo:{"caminho":"package.json","onde":"original"}]]
 - [[!buscar_texto:{"termo":"porta","onde":"original"}]]
