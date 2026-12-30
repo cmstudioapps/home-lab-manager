@@ -2403,3 +2403,6 @@ select.field__input { cursor: pointer; }
 .run-toggle-btn { height: 44px; min-width: 128px; font-size: 15px; font-weight: 600; }
 .run-toggle-btn svg { width: 18px; height: 18px; }
 .project-card__name { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+
+/* Gerenciar comandos dentro do hero: sem card dentro de card */
+.commands-manage.card { border: none; box-shadow: none; padding: 0; margin: 0; background: transparent; }

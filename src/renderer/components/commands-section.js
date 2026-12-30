@@ -558,10 +558,10 @@ function renderRunControls({ cmd, registry, compact = false }) {
  * from the same per-project registry as the Comandos tab so there is
  * only one `processes:event` subscription active at a time.
  *
- * @param {{ project: object, onGoToCommands: () => void }} options
+ * @param {{ project: object }} options
  * @returns {{ element: HTMLElement, dispose: () => void }}
  */
-export function createCommandsHero({ project, onGoToCommands }) {
+export function createCommandsHero({ project }) {
   const registry = getOrCreateRegistry({ project })
 
   const card = document.createElement('div')
@@ -572,14 +572,73 @@ export function createCommandsHero({ project, onGoToCommands }) {
   titleRow.innerHTML = `
     <div>
       <div class="section-title">Servidor</div>
-      <div class="section-hint">Um botão por comando. O resto fica nas abas.</div>
+      <div class="section-hint">Um botão por comando.</div>
     </div>
   `
+  const heroActions = document.createElement('div')
+  heroActions.style.display = 'flex'
+  heroActions.style.gap = 'var(--space-2)'
+  const manageBtn = createButton({ label: 'Gerenciar comandos', variant: 'ghost', icon: icon('pencil') })
+  heroActions.appendChild(manageBtn)
+  titleRow.appendChild(heroActions)
   card.appendChild(titleRow)
 
   const listHost = document.createElement('div')
   listHost.className = 'commands-hero__list'
   card.appendChild(listHost)
+
+  // Gerenciar (adicionar/importar, ativar, editar, excluir, logs) mora
+  // aqui dentro, escondido até pedir — sem aba Comandos separada.
+  const manageHost = document.createElement('div')
+  manageHost.hidden = true
+  card.appendChild(manageHost)
+  let manageEl = null
+  let managing = false
+  function setManaging(next) {
+    managing = next
+    if (managing && !manageEl) {
+      manageEl = createCommandsSection({ project })
+      manageEl.classList.add('commands-manage')
+      manageHost.appendChild(manageEl)
+    }
+    manageHost.hidden = !managing
+    listHost.hidden = managing
+    manageBtn.querySelector('span:last-child').textContent = managing ? 'Voltar' : 'Gerenciar comandos'
+  }
+  manageBtn.addEventListener('click', () => setManaging(!managing))
+
+  // Saída do servidor: seção recolhível aqui mesmo, sem aba Logs.
+  const logsSection = document.createElement('div')
+  logsSection.style.marginTop = 'var(--space-3)'
+  const logsToggle = createButton({ label: 'Ver saída do servidor', variant: 'ghost', icon: icon('file') })
+  logsSection.appendChild(logsToggle)
+  const logsHost = document.createElement('div')
+  logsHost.hidden = true
+  logsHost.style.marginTop = 'var(--space-2)'
+  logsSection.appendChild(logsHost)
+  card.appendChild(logsSection)
+  let logsOpen = false
+  function renderLogs() {
+    logsHost.replaceChildren()
+    if (registry.commands.length === 0) {
+      logsHost.innerHTML = '<div class="section-hint">Nenhum comando registrado ainda.</div>'
+      return
+    }
+    for (const cmd of registry.commands) {
+      const label = document.createElement('div')
+      label.className = 'section-hint'
+      label.style.margin = 'var(--space-2) 0 var(--space-1)'
+      label.textContent = cmd.label
+      logsHost.appendChild(label)
+      logsHost.appendChild(registry.getOrCreateLogViewer(cmd.id).element)
+    }
+  }
+  logsToggle.addEventListener('click', () => {
+    logsOpen = !logsOpen
+    if (logsOpen) renderLogs()
+    logsHost.hidden = !logsOpen
+    logsToggle.querySelector('span:last-child').textContent = logsOpen ? 'Esconder saída' : 'Ver saída do servidor'
+  })
 
   function render() {
     listHost.replaceChildren()
@@ -589,10 +648,10 @@ export function createCommandsHero({ project, onGoToCommands }) {
       empty.innerHTML = `
         <div class="empty-state__icon">${icon('terminal')}</div>
         <div class="empty-state__title">Nenhum comando ainda</div>
-        <div class="empty-state__text">Registre um script do package.json ou um comando manual na aba "Comandos" para poder iniciá-lo por aqui.</div>
+        <div class="empty-state__text">Registre um script do package.json ou um comando manual em "Gerenciar comandos" para poder iniciá-lo por aqui.</div>
       `
-      const goBtn = createButton({ label: 'Ir para Comandos', variant: 'primary', icon: icon('terminal') })
-      goBtn.addEventListener('click', onGoToCommands)
+      const goBtn = createButton({ label: 'Gerenciar comandos', variant: 'primary', icon: icon('terminal') })
+      goBtn.addEventListener('click', () => setManaging(true))
       empty.appendChild(goBtn)
       listHost.appendChild(empty)
       return
@@ -656,6 +715,12 @@ export function createCommandsSection({ project }) {
 
   const addBtn = createButton({ label: 'Adicionar comando', variant: 'primary', icon: icon('plus') })
   titleRow.appendChild(addBtn)
+  const heroActions = document.createElement('div')
+  heroActions.style.display = 'flex'
+  heroActions.style.gap = 'var(--space-2)'
+  const manageBtn = createButton({ label: 'Gerenciar comandos', variant: 'ghost', icon: icon('pencil') })
+  heroActions.appendChild(manageBtn)
+  titleRow.appendChild(heroActions)
   card.appendChild(titleRow)
 
   const listHost = document.createElement('div')

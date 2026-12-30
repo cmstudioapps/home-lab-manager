@@ -5,8 +5,8 @@
 //
 //   Visão geral      — identity/info header + status + health (what
 //                       used to be the whole view before tabs existed)
-//   Comandos         — components/commands-section.js, unchanged
-//   Ações            — components/actions-section.js, unchanged
+//   (comandos vivem na Visão geral: hero + "Gerenciar comandos")
+//   (ações recolhidas na Visão geral, sem aba própria)
 //   Logs             — per-command log viewers (already embedded inside
 //                       commands-section.js's rows; this tab surfaces
 //                       that same section's log panels front-and-center)
@@ -36,7 +36,7 @@
 import { icon } from '../icons/icons.js'
 import { createButton } from '../components/button.js'
 import { createDbTree } from '../components/db-tree.js'
-import { createCommandsSection, createCommandsHero, destroyCommandsRegistry } from '../components/commands-section.js'
+import { createCommandsHero, destroyCommandsRegistry } from '../components/commands-section.js'
 import { createActionsSection } from '../components/actions-section.js'
 import { createDeploySection } from '../components/deploy-section.js'
 import { renderSqliteView } from './sqlite-view.js'
@@ -90,10 +90,7 @@ const STATUS_LABEL = {
 
 const TAB_IDS = {
   OVERVIEW: 'overview',
-  COMMANDS: 'commands',
-  ACTIONS: 'actions',
   DEPLOY: 'deploy',
-  LOGS: 'logs',
   SQLITE: 'sqlite',
   JSON: 'json',
   TERMINAL: 'terminal',
@@ -102,15 +99,12 @@ const TAB_IDS = {
 
 const TABS = [
   { id: TAB_IDS.OVERVIEW, label: 'Visão geral', icon: 'projects' },
-  { id: TAB_IDS.COMMANDS, label: 'Comandos', icon: 'terminal' },
   { id: TAB_IDS.DEPLOY, label: 'Produção', icon: 'rocket' },
   { separator: true },
   { id: TAB_IDS.SQLITE, label: 'Bancos de dados', icon: 'sqlite' },
   { id: TAB_IDS.JSON, label: 'Arquivos JSON', icon: 'json' },
   { id: TAB_IDS.TERMINAL, label: 'Terminal', icon: 'terminal' },
   { separator: true },
-  { id: TAB_IDS.ACTIONS, label: 'Ações', icon: 'bolt' },
-  { id: TAB_IDS.LOGS, label: 'Logs', icon: 'file' },
   { id: TAB_IDS.MONITOR, label: 'Monitor', icon: 'monitor' }
 ]
 
@@ -272,22 +266,8 @@ export function renderProjectDetailView({ project, onBack }) {
     switch (tabId) {
       case TAB_IDS.OVERVIEW:
         return buildOverviewTab()
-      case TAB_IDS.COMMANDS:
-        return { element: createCommandsSection({ project }) }
-      case TAB_IDS.ACTIONS:
-        return {
-          element: createActionsSection({
-            projectId: project.id,
-            scopeLabel: 'Botões personalizados para este projeto — iniciar servidor, backup, limpar temporários, rodar testes, qualquer script.',
-            emptyHint: 'Nenhuma ação cadastrada ainda para este projeto.',
-            formTitle: 'Adicionar ação',
-            defaultCwd: project.directory
-          })
-        }
       case TAB_IDS.DEPLOY:
         return createDeploySection({ project, loadDataFileTree })
-      case TAB_IDS.LOGS:
-        return { element: buildLogsTab() }
       case TAB_IDS.SQLITE:
         return buildSqliteTab()
       case TAB_IDS.JSON:
@@ -306,8 +286,45 @@ export function renderProjectDetailView({ project, onBack }) {
     const wrap = document.createElement('div')
 
     // Primeiro o que importa: ligar/desligar. Detalhe técnico depois, pequeno.
-    const hero = createCommandsHero({ project, onGoToCommands: () => switchTab(TAB_IDS.COMMANDS) })
+    const hero = createCommandsHero({ project })
     wrap.appendChild(hero.element)
+
+    // Ações (botões personalizados) recolhidas: sem aba própria.
+    const actionsCard = document.createElement('div')
+    actionsCard.className = 'card'
+    actionsCard.style.marginTop = 'var(--space-4)'
+    const actionsTitleRow = document.createElement('div')
+    actionsTitleRow.className = 'section-title-row'
+    actionsTitleRow.innerHTML = `
+      <div>
+        <div class="section-title">Ações</div>
+        <div class="section-hint">Botões personalizados deste projeto — backup, testes, limpar temporários.</div>
+      </div>
+    `
+    const actionsToggle = createButton({ label: 'Abrir', variant: 'ghost', icon: icon('bolt') })
+    actionsTitleRow.appendChild(actionsToggle)
+    actionsCard.appendChild(actionsTitleRow)
+    const actionsHost = document.createElement('div')
+    actionsHost.hidden = true
+    actionsCard.appendChild(actionsHost)
+    let actionsEl = null
+    actionsToggle.addEventListener('click', () => {
+      const opening = actionsHost.hidden
+      if (opening && !actionsEl) {
+        actionsEl = createActionsSection({
+          projectId: project.id,
+          scopeLabel: 'Botões personalizados para este projeto — iniciar servidor, backup, limpar temporários, rodar testes, qualquer script.',
+          emptyHint: 'Nenhuma ação cadastrada ainda para este projeto.',
+          formTitle: 'Adicionar ação',
+          defaultCwd: project.directory
+        })
+        actionsEl.classList.add('commands-manage')
+        actionsHost.appendChild(actionsEl)
+      }
+      actionsHost.hidden = !opening
+      actionsToggle.querySelector('span:last-child').textContent = opening ? 'Fechar' : 'Abrir'
+    })
+    wrap.appendChild(actionsCard)
 
     const infoCard = document.createElement('div')
     infoCard.className = 'card detail-details'
@@ -379,7 +396,7 @@ export function renderProjectDetailView({ project, onBack }) {
         label = 'Encerrou inesperadamente'
       }
 
-      liveSummaryEl.textContent = cls === 'running' ? `● No ar (${label})` : cls === 'error' ? '● Caiu — veja os logs na aba Comandos' : '○ Parado'
+      liveSummaryEl.textContent = cls === 'running' ? `● No ar (${label})` : cls === 'error' ? '● Caiu — veja os logs em Gerenciar comandos' : '○ Parado'
       liveSummaryEl.className = `detail-state detail-state--${cls}`
     }
 
@@ -430,38 +447,6 @@ export function renderProjectDetailView({ project, onBack }) {
     }
     for (const child of node.children || []) collectPathsByKind(child, kind, out)
     return out
-  }
-
-  // ---- Logs tab ----------------------------------------------------------
-  // Reuses the exact same commands-section.js instance's log viewers by
-  // re-rendering the commands section here too — it's the only module
-  // that owns per-command log-viewer instances. To avoid wiring the
-  // process-event subscription twice (commands-section.js only keeps
-  // ONE live subscription at a time), we don't mount a second
-  // commands-section instance; instead the Comandos tab IS the
-  // authoritative one, and this tab simply explains that + offers a
-  // shortcut back to it when nothing is registered yet, keeping a
-  // single source of truth for log viewers rather than a divergent copy.
-  function buildLogsTab() {
-    const card = document.createElement('div')
-    card.className = 'card'
-    card.innerHTML = `
-      <div class="section-title-row">
-        <div>
-          <div class="section-title">Logs</div>
-          <div class="section-hint">
-            Os painéis de log ao vivo de cada comando aparecem junto do
-            próprio comando na aba "Comandos" — isso evita duas cópias
-            divergentes do mesmo visualizador de log.
-          </div>
-        </div>
-      </div>
-    `
-    const goBtn = createButton({ label: 'Ir para Comandos', variant: 'secondary', icon: icon('terminal') })
-    goBtn.style.marginTop = 'var(--space-3)'
-    goBtn.addEventListener('click', () => switchTab(TAB_IDS.COMMANDS))
-    card.appendChild(goBtn)
-    return card
   }
 
   // ---- Bancos de dados tab ------------------------------------------
