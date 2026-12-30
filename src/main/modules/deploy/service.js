@@ -412,10 +412,10 @@ async function fingerprint(rootDir, settings) {
 
 export async function hasPendingChanges(projectId) {
   if (!hasDeployment(projectId)) return { deployed: false, pending: false }
-  // Cópia feita com filtro antigo (v1) pode estar sem arquivos das
-  // dependências (JSON dentro de node_modules era excluído) e o
-  // fingerprint não enxerga isso — ele pula node_modules. Conta como
-  // pendente pra reaplicar e recopiar completa.
+  // Cópia feita com filtro antigo pode estar incompleta (v1 tirava
+  // JSON de dentro de node_modules; v2 tirava JSON de configuração
+  // tipo .cm-tunnel.json) e o fingerprint não enxerga isso. Conta
+  // como pendente pra reaplicar e recopiar completa.
   const meta = readMetaSync(currentMetaPath(projectId))
   if ((meta?.copyFilterVersion ?? 1) < COPY_FILTER_VERSION) {
     return { deployed: true, pending: true, reason: 'copy-filter-outdated' }
@@ -435,17 +435,60 @@ export async function hasPendingChanges(projectId) {
  * on every deploy. v1 excluded JSON/SQLite data files everywhere,
  * including inside node_modules — dependencies lost files like
  * statuses/codes.json and the frozen copy crashed on require().
- * v2 only excludes data files outside node_modules. Snapshots made
- * by an older filter count as pending (see hasPendingChanges) so
- * re-applying recopies them complete.
+ * v2 only excludes data files outside node_modules.
+ * v3: configuration JSON always travels too (see isConfigJson) —
+ * v2 kept e.g. .cm-tunnel.json out, so the tunnel in production
+ * started without its config. Snapshots made by an older filter
+ * count as pending (see hasPendingChanges) so re-applying recopies
+ * them complete.
  */
-export const COPY_FILTER_VERSION = 2
+export const COPY_FILTER_VERSION = 3
 
 const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3']
 const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
-// Always copied even when JSON is not accepted: without these the
-// snapshot cannot run npm / resolve the project's own entry point.
-const ALWAYS_INCLUDED_JSON = new Set(['package.json', 'package-lock.json'])
+
+/**
+ * Configuration JSON is code, not project data: without it the frozen
+ * copy cannot run as configured (tunnel, build, framework), so it
+ * always travels even when JSON data files are not accepted.
+ * Criterion (by base name, case-insensitive):
+ *   - dotfile JSON (.*.json): hidden config by convention —
+ *     .cm-tunnel.json, .eslintrc.json, .prettierrc.json, …
+ *   - known config file names: package.json, package-lock.json,
+ *     tsconfig.json, jsconfig.json, firebase.json, vercel.json,
+ *     nest-cli.json, angular.json, composer.json, deno.json,
+ *     app.json, eas.json, manifest.json, config.json
+ *   - config patterns: tsconfig.*.json, jsconfig.*.json,
+ *     *.config.json (babel.config.json, …), *rc.json (eslintrc.json)
+ * Anything else ending in .json is treated as data and only travels
+ * when the user accepted JSON for the project.
+ */
+const CONFIG_JSON_NAMES = new Set([
+  'package.json',
+  'package-lock.json',
+  'tsconfig.json',
+  'jsconfig.json',
+  'firebase.json',
+  'vercel.json',
+  'nest-cli.json',
+  'angular.json',
+  'composer.json',
+  'deno.json',
+  'app.json',
+  'eas.json',
+  'manifest.json',
+  'config.json'
+])
+
+function isConfigJson(lowerName) {
+  if (!lowerName.endsWith('.json')) return false
+  if (lowerName.startsWith('.')) return true
+  if (CONFIG_JSON_NAMES.has(lowerName)) return true
+  if (/^(tsconfig|jsconfig)\..+\.json$/.test(lowerName)) return true
+  if (lowerName.endsWith('.config.json')) return true
+  if (lowerName.endsWith('rc.json')) return true
+  return false
+}
 
 /**
  * Is this file kept out of the deploy snapshot? Data files stay out
@@ -458,7 +501,7 @@ const ALWAYS_INCLUDED_JSON = new Set(['package.json', 'package-lock.json'])
  */
 function isDataFileExcluded(fileName, settings) {
   const lower = fileName.toLowerCase()
-  if (!settings.deployIncludeJson && lower.endsWith('.json') && !ALWAYS_INCLUDED_JSON.has(lower)) {
+  if (!settings.deployIncludeJson && lower.endsWith('.json') && !isConfigJson(lower)) {
     return true
   }
   if (!settings.deployIncludeSqlite) {
@@ -474,7 +517,8 @@ function isDataFileExcluded(fileName, settings) {
 /**
  * Builds the `fs.cp` exclude filter: always skips `.git`; skips JSON
  * data files and SQLite databases unless the user accepted that kind
- * for this project (package.json/package-lock.json always travel) —
+ * for this project (configuration JSON always travels, see
+ * isConfigJson) —
  * but only OUTSIDE node_modules: dependencies travel intact, their
  * .json/.db files are code, not project data;
  * when a production db is designated, also skips that file (and its
