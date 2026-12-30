@@ -32,6 +32,14 @@ function rootsFor(project) {
   }
 }
 
+/** Pasta onde a ação vai agir, pro selo do cartão de confirmação. */
+function pastaInfo(project, tipo) {
+  return {
+    tipo,
+    caminho: tipo === 'isolada' ? deploy.currentSnapshotDir(project.id) : project.directory
+  }
+}
+
 function rootFor(project, onde) {
   const roots = rootsFor(project)
   const key = onde === 'isolado' ? 'isolado' : 'original'
@@ -104,7 +112,7 @@ function openReadonlyDb(project, onde, banco) {
 
 /**
  * @param {number} projectId
- * @param {{ requestConfirm: (info: {comando: string}) => Promise<boolean> }} ctx
+ * @param {{ requestConfirm: (info: {comando: string, titulo?: string, pasta?: object, origem?: object}) => Promise<boolean> }} ctx
  */
 const ACTION_TOOLS = new Set(['ativar_modo_isolado','desativar_modo_isolado','iniciar_servidor','parar_servidor','reiniciar_servidor','rodar_comando','aplicar_alteracoes','voltar_versao','baixar_banco','baixar_copia_isolada'])
 
@@ -195,12 +203,17 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       const comando = String(params?.comando ?? '').trim()
       const blocked = blockedCommandReason(comando)
       if (blocked) return blocked
-      const approved = await ctx.requestConfirm({ comando })
-      if (!approved) return 'O usuário NÃO aprovou esse comando. Não rode de novo sem ele pedir.'
+      // Pasta decidida ANTES de confirmar: o selo do cartão mostra
+      // exatamente onde o comando vai rodar.
       const settings = deploy.getProjectDeploySettings(projectId)
-      const cwd = settings.productionMode && deploy.hasDeployment(projectId)
-        ? deploy.currentSnapshotDir(projectId)
-        : project.directory
+      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+      const cwd = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
+      const approved = await ctx.requestConfirm({
+        comando,
+        titulo: 'O Boby quer rodar este comando:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
+      })
+      if (!approved) return 'O usuário NÃO aprovou esse comando. Não rode de novo sem ele pedir.'
       return await new Promise((resolve) => {
         const child = spawn(comando, { cwd, shell: true, env: { ...process.env } })
         let out = ''
@@ -316,7 +329,12 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async aplicar_alteracoes() {
-      const approved = await ctx.requestConfirm({ comando: 'Aplicar alterações da pasta original na cópia isolada (deploy)' })
+      const approved = await ctx.requestConfirm({
+        comando: 'Aplicar alterações da pasta original na cópia isolada (deploy)',
+        titulo: 'O Boby quer aplicar as alterações:',
+        origem: pastaInfo(project, 'original'),
+        pasta: pastaInfo(project, 'isolada')
+      })
       if (!approved) return 'O usuário NÃO aprovou aplicar. Não insista.'
       const result = await deploy.deploy(projectId, {
         listProjectCommandStatuses: () => listCommands(projectId).map((c) => processManager.status(c.id).status)
@@ -325,7 +343,11 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async voltar_versao(params) {
-      const approved = await ctx.requestConfirm({ comando: `Voltar a cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback)` })
+      const approved = await ctx.requestConfirm({
+        comando: `Voltar a cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback)`,
+        titulo: 'O Boby quer voltar a versão:',
+        pasta: pastaInfo(project, 'isolada')
+      })
       if (!approved) return 'O usuário NÃO aprovou o rollback. Não insista.'
       const result = await deploy.rollback(projectId, params?.snapshotId ?? null, {
         listProjectCommandStatuses: () => listCommands(projectId).map((c) => processManager.status(c.id).status)

@@ -5,6 +5,7 @@
 
 import { showToast } from './toast.js'
 import { renderMarkdown } from './markdown.js'
+import { createFolderBadge } from './run-origin.js'
 
 function stripMarkers(text) {
   return String(text ?? '')
@@ -12,7 +13,7 @@ function stripMarkers(text) {
     .replace(/\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?$/, '') // marcador ainda chegando no stream
 }
 
-export function createAgentPanel({ project, onCollapse }) {
+export function createAgentPanel({ project, onCollapse, onExpandChange, expanded = false }) {
   const root = document.createElement('aside')
   root.className = 'agent-panel'
   root.innerHTML = `
@@ -24,6 +25,7 @@ export function createAgentPanel({ project, onCollapse }) {
       <div class="agent-panel__header-actions">
         <button type="button" class="agent-panel__icon-btn" data-action="sound" title="Som ao receber mensagem do Boby">Som</button>
         <button type="button" class="agent-panel__icon-btn" data-action="clear" title="Limpar conversa">Limpar</button>
+        <button type="button" class="agent-panel__icon-btn" data-action="expand" title="Chat em tela cheia">Expandir</button>
         <button type="button" class="agent-panel__icon-btn" data-action="collapse" title="Fechar o Boby">×</button>
       </div>
     </div>
@@ -130,12 +132,26 @@ export function createAgentPanel({ project, onCollapse }) {
     }
   }
 
-  function addConfirmCard(requestId, comando) {
+  function addConfirmCard(requestId, { comando, titulo, pasta, origem }) {
     const card = document.createElement('div')
-    card.className = 'agent-confirm'
+    // Borda na cor da pasta de destino: vermelho produção (isolada), azul desenvolvimento (original).
+    card.className = `agent-confirm${pasta ? ` agent-confirm--${pasta.tipo === 'isolada' ? 'isolated' : 'original'}` : ''}`
     const title = document.createElement('div')
     title.className = 'agent-confirm__title'
-    title.textContent = 'O Boby quer rodar este comando:'
+    title.textContent = titulo || 'O Boby quer rodar este comando:'
+    // Selo de onde a ação age — aplicar mostra origem → destino.
+    let folderRow = null
+    if (pasta) {
+      folderRow = document.createElement('div')
+      folderRow.className = 'agent-confirm__folder'
+      if (origem) {
+        const arrow = document.createElement('span')
+        arrow.className = 'agent-confirm__arrow'
+        arrow.textContent = '→'
+        folderRow.append(createFolderBadge(origem), arrow)
+      }
+      folderRow.append(createFolderBadge(pasta))
+    }
     const code = document.createElement('code')
     code.className = 'agent-confirm__code'
     code.textContent = comando
@@ -152,13 +168,13 @@ export function createAgentPanel({ project, onCollapse }) {
     const answer = (approved) => {
       deny.disabled = true
       allow.disabled = true
-      title.textContent = approved ? 'Comando permitido:' : 'Comando negado:'
+      title.textContent = approved ? 'Você permitiu:' : 'Você negou:'
       window.api.agent.confirmResponse(requestId, approved).catch(() => {})
     }
     deny.addEventListener('click', () => answer(false))
     allow.addEventListener('click', () => answer(true))
     actions.append(deny, allow)
-    card.append(title, code, actions)
+    card.append(title, ...(folderRow ? [folderRow] : []), code, actions)
     messagesEl.appendChild(card)
     scrollDown()
   }
@@ -186,7 +202,7 @@ export function createAgentPanel({ project, onCollapse }) {
       setStatus(`Usando ferramenta: ${payload.tool}…`)
     } else if (payload.type === 'confirm') {
       setStatus('Esperando sua confirmação…')
-      addConfirmCard(payload.requestId, payload.comando)
+      addConfirmCard(payload.requestId, payload)
     } else if (payload.type === 'autonomous') {
       addMessage('assistant', payload.text)
       beep()
@@ -256,6 +272,23 @@ export function createAgentPanel({ project, onCollapse }) {
       showToast({ title: 'Não consegui mudar o modo autônomo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
     }
   })
+  // Tela cheia: só troca classe no layout (quem chama), o painel é o
+  // mesmo elemento — conversa e stream não se perdem.
+  let isExpanded = false
+  const expandBtn = root.querySelector('[data-action="expand"]')
+  function setExpanded(value) {
+    isExpanded = Boolean(value)
+    root.classList.toggle('agent-panel--full', isExpanded)
+    expandBtn.textContent = isExpanded ? 'Voltar' : 'Expandir'
+    expandBtn.title = isExpanded ? 'Voltar pro painel à direita' : 'Chat em tela cheia'
+    scrollDown()
+  }
+  expandBtn.addEventListener('click', () => {
+    setExpanded(!isExpanded)
+    onExpandChange?.(isExpanded)
+    inputEl.focus()
+  })
+  if (expanded) setExpanded(true)
   root.querySelector('[data-action="collapse"]').addEventListener('click', () => onCollapse?.())
   root.querySelector('[data-action="clear"]').addEventListener('click', async () => {
     if (busy) return
@@ -296,6 +329,8 @@ export function createAgentPanel({ project, onCollapse }) {
   return {
     element: root,
     dispose: unsubscribe,
-    focus: () => inputEl.focus()
+    focus: () => inputEl.focus(),
+    setExpanded,
+    isExpanded: () => isExpanded
   }
 }

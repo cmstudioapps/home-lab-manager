@@ -45,6 +45,33 @@ export function fraseDePasta(info, running) {
   }
 }
 
+/** Caminho resumido pra caber no selo: ~ no lugar da home, cauda se longo. */
+export function caminhoResumido(caminho) {
+  if (!caminho) return ''
+  let curto = String(caminho).replace(/^\/home\/[^/]+/, '~').replace(/^\/Users\/[^/]+/, '~')
+  const partes = curto.split('/').filter(Boolean)
+  if (curto.length > 42 && partes.length > 3) curto = `…/${partes.slice(-3).join('/')}`
+  return curto
+}
+
+/**
+ * Selo de pasta: cor + ícone + texto, sem depender só da cor.
+ * Cópia isolada é PRODUÇÃO no Home Lab: vermelho de alerta + caixa,
+ * permissão ali tem que gritar. Pasta original é desenvolvimento:
+ * azul calmo + pasta.
+ * @param {{ tipo: 'isolada'|'original', caminho?: string }} pasta
+ */
+export function createFolderBadge(pasta) {
+  const isolada = pasta?.tipo === 'isolada'
+  const el = document.createElement('span')
+  el.className = `folder-badge folder-badge--${isolada ? 'isolated' : 'original'}`
+  if (pasta?.caminho) el.title = pasta.caminho
+  el.innerHTML = `${icon(isolada ? 'archiveBox' : 'folder')}<strong></strong><span class="folder-badge__path"></span>`
+  el.querySelector('strong').textContent = isolada ? 'Produção (cópia isolada)' : 'Desenvolvimento (pasta original)'
+  el.querySelector('.folder-badge__path').textContent = caminhoResumido(pasta?.caminho)
+  return el
+}
+
 /** Linha visual da frase: ícone + texto, cor distinta pra cópia isolada. */
 export function createRunOriginLine(info, running) {
   const { text, isolated } = fraseDePasta(info, running)

@@ -111,7 +111,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
   runningByProject.set(projectId, controller)
   saveMessage(projectId, 'user', message)
 
-  const requestConfirm = ({ comando }) =>
+  const requestConfirm = ({ comando, titulo, pasta, origem }) =>
     new Promise((resolve) => {
       const requestId = randomUUID()
       const timer = setTimeout(() => {
@@ -122,7 +122,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
         clearTimeout(timer)
         resolve(approved)
       })
-      emit({ type: 'confirm', requestId, comando })
+      emit({ type: 'confirm', requestId, comando, titulo, pasta, origem })
     })
 
   try {

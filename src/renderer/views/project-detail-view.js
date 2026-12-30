@@ -181,12 +181,35 @@ export function renderProjectDetailView({ project, onBack }) {
   })
   resizeHandle.addEventListener('dblclick', () => applyPanelWidth(360, { save: true }))
   const agentToggleBtn = createButton({ label: 'Boby', variant: 'secondary' })
+  // Chat em tela cheia: painel ocupa a área toda do projeto, mesmo
+  // elemento (conversa/stream intactos). Estado lembrado, igual ao
+  // abrir/fechar e à largura.
+  let agentExpanded = localStorage.getItem('homelab:agentPanelExpanded') === '1'
+  function applyAgentExpanded() {
+    layout.classList.toggle('project-layout--boby-full', agentExpanded && Boolean(agentPanel))
+    resizeHandle.hidden = !agentPanel || agentExpanded
+  }
+  function setAgentExpanded(expanded) {
+    agentExpanded = Boolean(expanded)
+    localStorage.setItem('homelab:agentPanelExpanded', agentExpanded ? '1' : '0')
+    applyAgentExpanded()
+  }
+  layout.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && agentExpanded && agentPanel) {
+      agentPanel.setExpanded(false)
+      setAgentExpanded(false)
+    }
+  })
   function setAgentOpen(open) {
     localStorage.setItem('homelab:agentPanelOpen', open ? '1' : '0')
     agentToggleBtn.style.display = open ? 'none' : ''
-    resizeHandle.hidden = !open
     if (open && !agentPanel) {
-      agentPanel = createAgentPanel({ project, onCollapse: () => setAgentOpen(false) })
+      agentPanel = createAgentPanel({
+        project,
+        expanded: agentExpanded,
+        onCollapse: () => setAgentOpen(false),
+        onExpandChange: setAgentExpanded
+      })
       layout.appendChild(agentPanel.element)
       applyPanelWidth(panelWidth)
     } else if (!open && agentPanel) {
@@ -194,6 +217,7 @@ export function renderProjectDetailView({ project, onBack }) {
       agentPanel.element.remove()
       agentPanel = null
     }
+    applyAgentExpanded()
   }
   agentToggleBtn.addEventListener('click', () => setAgentOpen(true))
   layout.append(mainColumn, resizeHandle)

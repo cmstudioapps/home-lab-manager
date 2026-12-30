@@ -63,6 +63,27 @@ body.is-resizing-boby {
   overflow: hidden;
 }
 
+/* Chat em tela cheia: Boby ocupa a área toda do projeto. */
+.project-layout--boby-full .project-layout__main,
+.project-layout--boby-full .agent-panel-resize { display: none; }
+.project-layout--boby-full .agent-panel {
+  width: auto;
+  flex: 1 1 auto;
+  border-left: none;
+}
+/* Coluna de leitura centrada, não texto esticado de ponta a ponta. */
+.agent-panel--full .agent-panel__header,
+.agent-panel--full .agent-panel__autonomous,
+.agent-panel--full .agent-panel__messages,
+.agent-panel--full .agent-panel__status,
+.agent-panel--full .agent-panel__composer {
+  width: min(900px, 100%);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.agent-panel--full .agent-msg { max-width: min(760px, 92%); }
+.agent-panel--full .agent-confirm { align-self: stretch; }
+
 .agent-panel__header {
   display: flex;
   justify-content: space-between;
@@ -148,6 +169,46 @@ body.is-resizing-boby {
   gap: var(--space-2);
   font-size: 13px;
 }
+
+/* Destino produção (cópia isolada): borda vermelha, tem que gritar.
+   Desenvolvimento (pasta original): azul calmo. */
+.agent-confirm--isolated { border-color: #ef4444; box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35); }
+.agent-confirm--original { border-color: var(--color-accent); }
+
+.agent-confirm__folder {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-confirm__arrow { color: var(--color-text-secondary); font-weight: 700; }
+
+/* Selo de pasta: cor + ícone + nome + caminho resumido. */
+.folder-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 9px 3px 7px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.folder-badge svg { width: 15px; height: 15px; flex-shrink: 0; }
+.folder-badge strong { font-weight: 700; white-space: nowrap; }
+.folder-badge__path {
+  opacity: 0.75;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Produção: vermelho de alerta. Desenvolvimento: azul calmo. */
+.folder-badge--isolated { background: rgba(239, 68, 68, 0.16); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.45); }
+[data-theme='dark'] .folder-badge--isolated { color: #f87171; }
+.folder-badge--original { background: var(--color-accent-soft); color: var(--color-accent); border: 1px solid transparent; }
 
 .agent-confirm__code {
   display: block;
