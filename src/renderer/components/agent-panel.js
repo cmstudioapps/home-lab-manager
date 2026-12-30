@@ -165,12 +165,31 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     allow.type = 'button'
     allow.className = 'btn btn--primary'
     allow.textContent = 'Permitir'
+    // Ao decidir, o cartão vira registro fechado NA HORA: botões somem
+    // (antes só desabilitavam e o cartão continuava com cara de modal
+    // aberto esperando clique). Fica título + selo + comando, apagado.
+    let decided = false
+    const closeCard = (label, className) => {
+      if (decided) return false
+      decided = true
+      actions.remove()
+      card.classList.add('agent-confirm--decided', className)
+      title.textContent = label
+      return true
+    }
     const answer = (approved) => {
-      deny.disabled = true
-      allow.disabled = true
-      title.textContent = approved ? 'Você permitiu:' : 'Você negou:'
+      if (!closeCard(
+        approved ? '✓ Você permitiu:' : '✕ Você negou:',
+        approved ? 'agent-confirm--approved' : 'agent-confirm--denied'
+      )) return
+      setStatus('Pensando…')
       window.api.agent.confirmResponse(requestId, approved).catch(() => {})
     }
+    // O main desiste da confirmação em 120s (resolve como negado);
+    // sem isso o cartão ficava eternamente com botões clicáveis à toa.
+    setTimeout(() => {
+      if (closeCard('✕ Expirou sem resposta — não rodei:', 'agent-confirm--denied')) setStatus('')
+    }, 120000)
     deny.addEventListener('click', () => answer(false))
     allow.addEventListener('click', () => answer(true))
     actions.append(deny, allow)

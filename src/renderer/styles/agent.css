@@ -175,6 +175,17 @@ body.is-resizing-boby {
 .agent-confirm--isolated { border-color: #ef4444; box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.35); }
 .agent-confirm--original { border-color: var(--color-accent); }
 
+/* Decidido: registro fechado, sem botões, apagado — não é mais modal. */
+.agent-confirm--decided {
+  opacity: 0.65;
+  box-shadow: none;
+  border-style: dashed;
+  padding: var(--space-2) var(--space-3);
+}
+.agent-confirm--decided .agent-confirm__title { font-weight: 600; }
+.agent-confirm--approved .agent-confirm__title { color: #16a34a; }
+.agent-confirm--denied .agent-confirm__title { color: #dc2626; }
+
 .agent-confirm__folder {
   display: flex;
   align-items: center;
