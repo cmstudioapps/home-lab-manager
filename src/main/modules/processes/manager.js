@@ -54,6 +54,12 @@ const registry = new Map()
 const WATCHDOG_DELAYS_MS = [5000, 15000, 45000]
 const WATCHDOG_STABLE_MS = 60000
 const watchdog = new Map() // commandId -> { attempts, timer, stableTimer }
+// Manual-stop intent, kept OUTSIDE the process entry: entries are
+// replaced on every start(), so an exit handler closing over an old
+// entry (or a watchdog timer scheduled before the user pressed Parar)
+// must never resurrect a command the user stopped on purpose. Set by
+// stop() before anything else, cleared only by a manual start().
+const stoppedByUser = new Set()
 let quitting = false
 
 function watchdogState(commandId) {
@@ -67,7 +73,7 @@ function cancelWatchdogRestart(commandId) {
 }
 
 function scheduleWatchdogRestart(commandId) {
-  if (quitting) return
+  if (quitting || stoppedByUser.has(commandId)) return
   let enabled = true
   try { enabled = getUxSettings().watchdogEnabled } catch { /* db not ready: default on */ }
   if (!enabled) return
@@ -82,7 +88,9 @@ function scheduleWatchdogRestart(commandId) {
   emit({ type: 'watchdog', commandId, state: 'restarting', attempt: w.attempts, delayMs })
   w.timer = setTimeout(() => {
     w.timer = null
-    if (!quitting) start(commandId, { fromWatchdog: true })
+    // Re-check intent at fire time: Parar pressed during the backoff
+    // (even on an already-exited entry) cancels the resurrection.
+    if (!quitting && !stoppedByUser.has(commandId)) start(commandId, { fromWatchdog: true })
   }, delayMs)
 }
 
@@ -195,6 +203,7 @@ export function start(commandId, { fromWatchdog = false } = {}) {
   if (!fromWatchdog) {
     // Manual start: user is in control, cancel pending auto-restart
     // and give the watchdog a fresh budget for the next crash.
+    stoppedByUser.delete(commandId)
     cancelWatchdogRestart(commandId)
     watchdogState(commandId).attempts = 0
   }
@@ -274,13 +283,17 @@ export function start(commandId, { fromWatchdog = false } = {}) {
       clearTimeout(entry.killTimer)
       entry.killTimer = null
     }
-    const unexpected = !entry.stopRequested
+    // Stale entry (replaced by a newer start): its exit says nothing
+    // about the current process and must not schedule a restart.
+    const isCurrent = registry.get(commandId) === entry
+    const unexpected = isCurrent && !entry.stopRequested && !stoppedByUser.has(commandId)
     entry.status = 'exited'
     entry.exitCode = code
     entry.signal = signal
     entry.unexpectedExit = unexpected
     entry.exitedAt = new Date().toISOString()
     entry.child = null
+    if (!isCurrent) return
     const w = watchdogState(commandId)
     if (w.stableTimer) { clearTimeout(w.stableTimer); w.stableTimer = null }
     emit({
@@ -291,7 +304,9 @@ export function start(commandId, { fromWatchdog = false } = {}) {
       unexpectedExit: unexpected
     })
     emit({ type: 'status', commandId, status: 'exited', exitCode: code, signal, unexpectedExit: unexpected })
-    if (unexpected) scheduleWatchdogRestart(commandId)
+    // Clean exit (code 0, no signal) is a finished task, not a crash:
+    // never resurrect it. Crashes/signals still get the watchdog.
+    if (unexpected && (code !== 0 || signal)) scheduleWatchdogRestart(commandId)
   })
 
   return status(commandId)
@@ -318,6 +333,9 @@ function killGroup(pid, signal) {
  * @param {number} commandId
  */
 export function stop(commandId) {
+  // Intent first, even if nothing is running right now: a pending
+  // watchdog timer or a late exit event must not undo this Parar.
+  stoppedByUser.add(commandId)
   cancelWatchdogRestart(commandId)
   watchdogState(commandId).attempts = 0
   const entry = registry.get(commandId)

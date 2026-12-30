@@ -7,9 +7,9 @@
 //   - exactly one enabled command  -> a direct Iniciar/Parar primary
 //     button (toggles with current state) + a small Reiniciar icon
 //     button while running.
-//   - more than one enabled command -> a compact "Executar ▾" menu
-//     listing them, so the user can start any one without opening the
-//     project.
+//   - more than one enabled command -> primary Iniciar/Parar for the
+//     principal (first enabled) command only + an "Um só" menu to
+//     start/stop each other command individually. Never start all.
 //   - zero enabled commands -> no run control at all (no dead button),
 //     just a subtle hint on hover/focus pointing at "Editar".
 //
@@ -92,9 +92,7 @@ export function createProjectCard({
   onDelete,
   onStartCommand,
   onStopCommand,
-  onRestartCommand,
-  onStartAllCommands,
-  onStopAllCommands
+  onRestartCommand
 }) {
   const el = document.createElement('div')
   el.className = 'card card--interactive project-card'
@@ -183,8 +181,7 @@ export function createProjectCard({
           commands: enabledCommands,
           processStatusByCommand,
           onStartCommand,
-          onStartAllCommands,
-          onStopAllCommands,
+          onStopCommand,
           cardEl: el
         })
       )
@@ -311,27 +308,35 @@ function syncToggleButton(toggleBtn, procStatus) {
  * listing every enabled command so the user can start any one directly
  * from the card, without opening the project.
  */
-function createRunMenu({ project, commands, processStatusByCommand, onStartCommand, onStartAllCommands, onStopAllCommands, cardEl }) {
+function createRunMenu({ project, commands, processStatusByCommand, onStartCommand, onStopCommand, cardEl }) {
   const wrap = document.createElement('div')
   wrap.className = 'project-card__run-menu'
 
-  const anyRunning = commands.some((c) => isRunningStatus(processStatusByCommand.get(c.id) ?? 'stopped'))
+  // Primary button controls ONLY the principal command (the first
+  // enabled one). Starting a project must never silently start every
+  // enabled command (tunnel, watcher, second server...) — the others
+  // start/stop individually through the "Um só" menu below.
+  const principal = commands[0]
+  const principalStatus = processStatusByCommand.get(principal.id) ?? 'stopped'
+  const principalRunning = isRunningStatus(principalStatus)
 
-  // Big primary toggle, same as the single-command card: with several
-  // enabled commands the least surprising reading of "Iniciar" on the
-  // project is starting the project's enabled commands (they are
-  // enabled because the user wants them running), and "Parar" stops
-  // them all. The menu below stays for starting just one.
-  const toggleAll = document.createElement('button')
-  toggleAll.type = 'button'
-  toggleAll.className = `btn ${anyRunning ? 'btn--secondary' : 'btn--primary'} project-card__run-toggle`
-  toggleAll.innerHTML = `${icon(anyRunning ? 'stopCircle' : 'play')}<span>${anyRunning ? 'Parar' : 'Iniciar'}</span>`
-  toggleAll.addEventListener('click', (e) => {
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.className = `btn ${principalRunning ? 'btn--secondary' : 'btn--primary'} project-card__run-toggle`
+  toggle.title = principal.label
+  toggle.innerHTML = `<span class="project-card__run-toggle-icon">${icon(principalRunning ? 'stopCircle' : 'play')}</span><span>${principalRunning ? 'Parar' : 'Iniciar'}</span>`
+  toggle.addEventListener('click', (e) => {
     e.stopPropagation()
-    if (anyRunning) onStopAllCommands?.(project, commands, cardEl)
-    else onStartAllCommands?.(project, commands, cardEl)
+    if (toggle.disabled) return
+    // Transient disabled state: the grid re-renders on process events
+    // and the flipped button must not catch a second click meant for
+    // the old label (Parar -> Iniciar under the same cursor).
+    toggle.disabled = true
+    toggle.querySelector('span:last-child').textContent = principalRunning ? 'Parando…' : 'Iniciando…'
+    if (principalRunning) onStopCommand?.(project, principal, cardEl)
+    else onStartCommand?.(project, principal, cardEl)
   })
-  wrap.appendChild(toggleAll)
+  wrap.appendChild(toggle)
 
   const trigger = document.createElement('button')
   trigger.type = 'button'
@@ -362,13 +367,12 @@ function createRunMenu({ project, commands, processStatusByCommand, onStartComma
     pill.innerHTML = `<span class="process-status__dot"></span>${PROCESS_STATUS_LABEL[procStatus] ?? procStatus}`
     item.appendChild(pill)
 
-    item.disabled = isRunningStatus(procStatus)
+    item.title = isRunningStatus(procStatus) ? `Parar ${cmd.label}` : `Iniciar ${cmd.label}`
     item.addEventListener('click', (e) => {
       e.stopPropagation()
       closeMenu()
-      if (item.disabled) return
-      setProjectCardRunState(cardEl, cmd.id, 'starting')
-      onStartCommand?.(project, cmd, cardEl)
+      if (isRunningStatus(procStatus)) onStopCommand?.(project, cmd, cardEl)
+      else onStartCommand?.(project, cmd, cardEl)
     })
     menu.appendChild(item)
   }

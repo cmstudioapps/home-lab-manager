@@ -236,9 +236,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
           onDelete: handleDelete,
           onStartCommand: handleStartCommand,
           onStopCommand: handleStopCommand,
-          onRestartCommand: handleRestartCommand,
-          onStartAllCommands: handleStartAllCommands,
-          onStopAllCommands: handleStopAllCommands
+          onRestartCommand: handleRestartCommand
         })
       )
     }
@@ -317,23 +315,7 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
     }
   }
 
-  async function handleStartAllCommands(project, commands) {
-    for (const cmd of commands) {
-      try { await window.api.processes.start(cmd.id) } catch (err) {
-        showToast({ title: `Falha ao iniciar "${cmd.label}"`, text: err.message, variant: 'warn' })
-      }
-    }
-    void refreshLiveStatuses(lastProjects)
-  }
 
-  async function handleStopAllCommands(project, commands) {
-    for (const cmd of commands) {
-      try { await window.api.processes.stop(cmd.id) } catch (err) {
-        showToast({ title: `Falha ao parar "${cmd.label}"`, text: err.message, variant: 'warn' })
-      }
-    }
-    void refreshLiveStatuses(lastProjects)
-  }
 
   // Processo iniciou/parou com a lista aberta: atualiza na hora.
   const unsubscribeProcesses = window.api.processes.onEvent(() => {

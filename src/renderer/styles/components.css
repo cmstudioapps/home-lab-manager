@@ -626,9 +626,11 @@
   align-items: center;
 }
 
-.project-card__run-toggle-icon svg {
-  width: 15px;
-  height: 15px;
+.project-card__run-toggle-icon svg,
+.project-card__run-toggle > svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 
 .project-card__run-toggle.is-transient {
@@ -2337,10 +2339,18 @@ select.field__input { cursor: pointer; }
   margin: var(--space-2) 0;
 }
 .project-card__run-toggle {
+  height: 44px;
   min-height: 44px;
-  font-size: 16px;
+  max-height: 44px;
+  font-size: 15px;
   font-weight: 600;
   width: 100%;
+  overflow: hidden;
+}
+.project-card__run-toggle svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
 }
 .project-card__run-menu {
   display: flex;
