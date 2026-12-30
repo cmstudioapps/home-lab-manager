@@ -37,13 +37,21 @@ function formatDate(iso) {
  * @param {number} depth
  * @returns {HTMLElement}
  */
+function countFiles(node) {
+  let total = 0
+  for (const child of node.children || []) {
+    total += child.type === 'folder' ? countFiles(child) : 1
+  }
+  return total
+}
+
 function renderFolderNode(node, onOpenFile, depth) {
   const wrap = document.createElement('div')
   wrap.className = 'db-tree__node'
 
   const row = document.createElement('button')
   row.type = 'button'
-  row.className = 'db-tree__row'
+  row.className = 'db-tree__row db-tree__row--folder'
 
   const chevron = document.createElement('span')
   chevron.className = 'db-tree__chevron'
@@ -60,6 +68,12 @@ function renderFolderNode(node, onOpenFile, depth) {
   name.textContent = node.name
   name.title = node.path
   row.appendChild(name)
+
+  const count = document.createElement('span')
+  count.className = 'db-tree__count'
+  const total = countFiles(node)
+  count.textContent = total === 1 ? '1 arquivo' : `${total} arquivos`
+  row.appendChild(count)
 
   wrap.appendChild(row)
 
