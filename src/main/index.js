@@ -1,4 +1,4 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, Menu, dialog } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, Menu, dialog, session } from 'electron'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerHandlers } from './ipc/router.js'
@@ -26,6 +26,7 @@ import { buildUrlMonitorHandlers } from './modules/url-monitor/handlers.js'
 import { buildDeployHandlers } from './modules/deploy/handlers.js'
 import { buildEditorsHandlers } from './modules/editors/handlers.js'
 import { buildAgentHandlers } from './modules/agent/handlers.js'
+import { buildFaceLockHandlers } from './modules/facelock/handlers.js'
 import { restoreAutonomousWatchers } from './modules/agent/service.js'
 import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
@@ -287,6 +288,12 @@ async function bootstrap() {
   registerHandlers(buildDeployHandlers())
   registerHandlers(buildEditorsHandlers())
   registerHandlers(buildAgentHandlers())
+  registerHandlers(buildFaceLockHandlers())
+  // Câmera só pro bloqueio facial (cadastro e destrave), só nesta
+  // janela. Qualquer outra permissão continua negada.
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(permission === 'media')
+  })
   restoreAutonomousWatchers()
   startUrlMonitors()
   wireNativeThemeBroadcast()

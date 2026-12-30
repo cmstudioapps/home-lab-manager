@@ -317,6 +317,17 @@ const api = {
       return () => ipcRenderer.removeListener('agent:event', listener)
     }
   },
+  facelock: {
+    getStatus: () => invoke('facelock:getStatus'),
+    setEnabled: (enabled) => invoke('facelock:setEnabled', enabled),
+    setIdleMinutes: (minutes) => invoke('facelock:setIdleMinutes', minutes),
+    setPin: (pin) => invoke('facelock:setPin', pin),
+    lockNow: () => invoke('facelock:lockNow'),
+    unlockWithPin: (pin) => invoke('facelock:unlockWithPin', pin),
+    enroll: (name, frames) => invoke('facelock:enroll', name, frames),
+    removePerson: (id) => invoke('facelock:removePerson', id),
+    verify: (frame) => invoke('facelock:verify', frame)
+  },
   editors: {
     list: () => invoke('editors:list'),
     openProject: (projectId, editorId) => invoke('editors:openProject', projectId, editorId),

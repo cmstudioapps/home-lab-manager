@@ -14,6 +14,7 @@ import { initGovernorController } from './governor-controller.js'
 import { initCommandPalette } from './components/command-palette.js'
 import { createTitlebar } from './components/titlebar.js'
 import { showToast } from './components/toast.js'
+import { createFaceLock } from './components/face-lock.js'
 
 const ROUTES = [
   { id: 'projects', label: 'Projetos', icon: 'projects' },
@@ -128,9 +129,20 @@ function buildSidebar() {
       <span class="running-pill__dot"></span>
       <span class="running-pill__text">Nada em execução</span>
     </button>
+    <button type="button" class="running-pill face-lock-btn" title="Bloquear o Home Lab agora" hidden>
+      <span class="running-pill__text">Bloquear</span>
+    </button>
     <span class="status-pill status-pill--muted">v0.1.3</span>
   `
   footer.querySelector('.running-pill').addEventListener('click', () => setRoute('projects'))
+  footer.querySelector('.face-lock-btn').addEventListener('click', async () => {
+    try {
+      await window.api.facelock.lockNow()
+      refreshFaceLock()
+    } catch (err) {
+      showToast({ title: 'Não consegui bloquear', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    }
+  })
   sidebar.appendChild(footer)
 
   return sidebar
@@ -189,7 +201,8 @@ function buildContent() {
       onThemeSelect: handleThemeSelect,
       onUxChanged: () => {
         render()
-      }
+      },
+      onFaceLockChanged: () => refreshFaceLock()
     })
     inner.appendChild(element)
   } else if (state.route === 'projects') {
@@ -280,6 +293,52 @@ function render() {
   requestAnimationFrame(() => newContent.classList.add('is-entered'))
 }
 
+/** Bloqueio facial: overlay por cima de tudo quando travado, trava
+ * por inatividade configurável e botão Bloquear na sidebar (só
+ * aparece com o bloqueio armado: ativado + PIN + pessoa cadastrada). */
+let faceLockOverlay = null
+let faceLockIdleTimer = null
+let faceLockStatus = null
+
+function armIdleTimer() {
+  if (faceLockIdleTimer) clearTimeout(faceLockIdleTimer)
+  faceLockIdleTimer = null
+  if (!faceLockStatus?.armed || faceLockStatus.locked || !faceLockStatus.idleMinutes) return
+  faceLockIdleTimer = setTimeout(async () => {
+    try {
+      await window.api.facelock.lockNow()
+      refreshFaceLock()
+    } catch { /* desarmou no meio; próximo refresh resolve */ }
+  }, faceLockStatus.idleMinutes * 60_000)
+}
+
+async function refreshFaceLock() {
+  try {
+    faceLockStatus = await window.api.facelock.getStatus()
+  } catch {
+    return
+  }
+  const btn = sidebarEl?.querySelector('.face-lock-btn')
+  if (btn) btn.hidden = !faceLockStatus.armed || faceLockStatus.locked
+  if (faceLockStatus.locked && !faceLockOverlay) {
+    faceLockOverlay = createFaceLock({
+      onUnlock: () => {
+        faceLockOverlay = null
+        refreshFaceLock()
+      }
+    })
+    document.body.appendChild(faceLockOverlay.element)
+  } else if (!faceLockStatus.locked && faceLockOverlay) {
+    faceLockOverlay.destroy()
+    faceLockOverlay = null
+  }
+  armIdleTimer()
+}
+
+for (const eventName of ['pointerdown', 'keydown', 'wheel']) {
+  window.addEventListener(eventName, () => armIdleTimer(), { passive: true })
+}
+
 async function bootstrap() {
   // Make sure the URL hash reflects the initial route.
   if (!getRouteFromHash()) {
@@ -309,6 +368,9 @@ async function bootstrap() {
   })
 
   render()
+
+  // App abre bloqueado se o bloqueio facial estiver armado.
+  refreshFaceLock()
 
   // Global, route-independent: survives route changes because it's
   // wired once here at bootstrap, not inside any view. Shows the

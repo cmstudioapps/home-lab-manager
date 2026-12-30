@@ -5,13 +5,14 @@
 import { createThemeToggle } from '../components/theme-toggle.js'
 import { createAutomationsSection } from '../components/automations-section.js'
 import { createGovernorSettingsSection } from '../components/governor-settings-section.js'
+import { createFaceLockSettings } from '../components/face-lock-settings.js'
 import { showToast } from '../components/toast.js'
 
 /**
  * @param {{ themeState: { mode: string, resolved: string }, onThemeSelect: (mode: string) => void }} options
  * @returns {{ element: HTMLElement, themeToggleEl: ReturnType<typeof createThemeToggle> }}
  */
-export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
+export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onFaceLockChanged }) {
   const section = document.createElement('section')
 
   const header = document.createElement('div')
@@ -182,6 +183,9 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
   // Monitor tab; this card only controls the master switch + mode +
   // system-wide threshold that the governor evaluates against.
   section.appendChild(createGovernorSettingsSection())
+
+  // Bloqueio facial do app: pessoas, PIN de reserva, inatividade.
+  section.appendChild(createFaceLockSettings({ onStatusChanged: onFaceLockChanged }))
 
   // Boby: provedor + chave/modelo por provedor. A chave é digitada
   // aqui, vai pro main e nunca volta — a tela só sabe se tem chave

@@ -16,7 +16,8 @@ export default defineConfig({
         // addon. node-pty is rebuilt for Electron's ABI by
         // `electron-builder install-app-deps` (wired as the npm
         // `postinstall` script), same as better-sqlite3.
-        external: ['better-sqlite3', 'node-pty']
+        // sensive18 idem: tfjs-node nativo + modelos, require em runtime.
+        external: ['better-sqlite3', 'node-pty', 'sensive18']
       }
     }
   },

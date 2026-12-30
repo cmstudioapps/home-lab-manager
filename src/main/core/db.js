@@ -322,6 +322,23 @@ const MIGRATIONS = [
         );
       `)
     }
+  },
+  {
+    // Bloqueio facial do app: pessoas cadastradas (quantas quiser).
+    // Só o template numérico, criptografado no mesmo esquema da
+    // chave do Boby — foto nunca é salva. PIN (hash) e liga/desliga
+    // ficam na tabela settings.
+    name: '014_facelock_people',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS facelock_people (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          template_enc TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        );
+      `)
+    }
   }
 ]
 
