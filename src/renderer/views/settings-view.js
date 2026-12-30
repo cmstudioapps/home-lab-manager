@@ -192,7 +192,7 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
     <div class="settings-row">
       <div>
         <div class="settings-row__label">Boby</div>
-        <div class="settings-row__hint">Chat do Boby dentro de cada projeto. A chave de cada provedor fica guardada criptografada neste computador e nunca aparece de novo na tela.</div>
+        <div class="settings-row__hint" id="agent-storage-hint">Chat do Boby dentro de cada projeto. A chave de cada provedor fica guardada criptografada neste computador e nunca aparece de novo na tela.</div>
       </div>
       <span class="status-pill" id="agent-key-status">Verificando…</span>
     </div>
@@ -239,6 +239,7 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
   section.appendChild(agentCard)
 
   const keyStatus = agentCard.querySelector('#agent-key-status')
+  const storageHint = agentCard.querySelector('#agent-storage-hint')
   const providerSelect = agentCard.querySelector('#agent-provider-select')
   const keyHint = agentCard.querySelector('#agent-key-hint')
   const keyInput = agentCard.querySelector('#agent-key-input')
@@ -260,12 +261,34 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
     modelSave.disabled = busy
   }
 
+  function storageNotice(settings, provider) {
+    const base = 'Chat do Boby dentro de cada projeto. A chave nunca aparece de novo na tela.'
+    if (provider.hasStoredApiKey && !provider.hasApiKey) {
+      return `${base} A chave salva da ${provider.label} não pôde ser lida neste computador — salva ela de novo.`
+    }
+    if (provider.keyStorage === 'local') {
+      return `${base} A chave da ${provider.label} está criptografada localmente (AES-256-GCM): a chave-mestra fica fora do banco, em arquivo só do seu usuário (permissão 600). Isso protege o banco sozinho, mas não quem já tem acesso à sua conta e aos seus arquivos.`
+    }
+    if (provider.keyStorage === 'system') {
+      return `${base} A chave da ${provider.label} está guardada no chaveiro do sistema.`
+    }
+    if (settings.preferredKeyStorage === 'local') {
+      return `${base} O chaveiro do sistema não está disponível neste computador, então a chave será criptografada localmente (AES-256-GCM), com a chave-mestra fora do banco em arquivo só do seu usuário (permissão 600). Isso protege o banco sozinho, mas não quem já tem acesso à sua conta e aos seus arquivos.`
+    }
+    return `${base} A chave de cada provedor fica guardada no chaveiro do sistema.`
+  }
+
   function renderAgentSettings(settings, { preserveModelInput = false } = {}) {
     agentSettings = settings
     const provider = selectedProvider(settings)
     if (!provider) return
     providerSelect.value = provider.id
-    keyStatus.textContent = provider.hasApiKey ? `Chave da ${provider.label} salva` : `Sem chave da ${provider.label}`
+    storageHint.textContent = storageNotice(settings, provider)
+    keyStatus.textContent = provider.hasApiKey
+      ? `Chave da ${provider.label} salva${provider.keyStorage === 'local' ? ' (criptografia local)' : ' (chaveiro do sistema)'}`
+      : provider.hasStoredApiKey
+        ? `Chave da ${provider.label} ilegível — salva de novo`
+        : `Sem chave da ${provider.label}`
     keyHint.textContent = `${provider.keyHint} Salvar vazio remove a chave da ${provider.label}.`
     modelHint.textContent = `Padrão da ${provider.label}: ${provider.defaultModel}. Pode editar; salvar vazio volta pro padrão.`
     if (!preserveModelInput) modelInput.value = provider.model
@@ -313,7 +336,9 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
       showToast({
         title: saved?.hasApiKey ? 'Chave salva' : 'Chave removida',
         text: saved?.hasApiKey
-          ? `O Boby já pode conversar usando ${provider.label}.`
+          ? saved.keyStorage === 'local'
+            ? `O Boby já pode conversar usando ${provider.label}. Sem chaveiro do sistema aqui, a chave ficou criptografada localmente, com a chave-mestra fora do banco (permissão 600).`
+            : `O Boby já pode conversar usando ${provider.label}. A chave ficou no chaveiro do sistema.`
           : `Chave da ${provider.label} removida. As dos outros provedores continuam salvas.`,
         variant: 'info'
       })

@@ -269,8 +269,10 @@ const MIGRATIONS = [
   },
   {
     // Chat do Boby por projeto: histórico local, some junto com o
-    // projeto. As chaves da API NÃO moram aqui — ficam criptografadas
-    // via safeStorage na tabela settings, uma por provedor.
+    // projeto. As chaves da API ficam criptografadas na tabela
+    // settings, uma por provedor: chaveiro do sistema quando ele
+    // existe de verdade, senão AES-256-GCM local com a chave-mestra
+    // fora do banco (ver modules/agent/key-storage.js).
     name: '011_agent_chat',
     up(db) {
       db.exec(`

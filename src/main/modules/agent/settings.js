@@ -1,10 +1,12 @@
 // Configuração do Boby (DeepSeek/OpenAI/Gemini). As chaves vivem SÓ
-// no processo main: guardadas criptografadas com safeStorage
-// (chaveiro do sistema) na tabela settings, uma por provedor, nunca
-// devolvidas ao renderer, nunca em log.
+// no processo main: guardadas criptografadas na tabela settings,
+// uma por provedor — no chaveiro do sistema quando ele existe de
+// verdade, senão com criptografia local (ver key-storage.js).
+// Nunca devolvidas ao renderer, nunca em log, nunca texto puro.
 
-import { safeStorage } from 'electron'
+import { app, safeStorage } from 'electron'
 import { getDb } from '../../core/db.js'
+import { decryptApiKey, encryptApiKey, storedKeyStorage, systemEncryptionAvailable } from './key-storage.js'
 import { PROVIDERS, normalizeModel, providerOrDefault, requireProvider } from './providers.js'
 
 const PROVIDER_SETTING = 'agent.provider'
@@ -46,11 +48,34 @@ export function getModel(providerId = getProviderId()) {
   return normalizeModel(provider.id, getSetting(MODEL_SETTINGS[provider.id]))
 }
 
+function keyStorageOptions() {
+  return { safeStorage, userDataDir: app.getPath('userData') }
+}
+
+function readStoredKey(providerId) {
+  const stored = getSetting(KEY_SETTINGS[providerId])
+  if (!stored) return { stored: null, decrypted: null }
+  const decrypted = decryptApiKey(stored, keyStorageOptions())
+  if (decrypted?.needsMigration) {
+    // Valor antigo protegido só pelo basic_text: regrava já com a
+    // proteção atual (chaveiro de verdade ou fallback local).
+    try {
+      setSetting(KEY_SETTINGS[providerId], encryptApiKey(decrypted.apiKey, keyStorageOptions()).value)
+    } catch { /* migração é melhoria; a chave lida continua valendo */ }
+  }
+  return { stored, decrypted }
+}
+
 function publicProvider(provider) {
+  const { stored, decrypted } = readStoredKey(provider.id)
   return {
     id: provider.id,
     label: provider.label,
-    hasApiKey: Boolean(getSetting(KEY_SETTINGS[provider.id])),
+    // hasApiKey = chave utilizável agora. Chave gravada mas ilegível
+    // (ex.: chaveiro sumiu) aparece separada pra UI pedir salvar de novo.
+    hasApiKey: Boolean(decrypted?.apiKey),
+    hasStoredApiKey: Boolean(stored),
+    keyStorage: storedKeyStorage(stored),
     model: getModel(provider.id),
     defaultModel: provider.defaultModel,
     models: provider.models,
@@ -69,7 +94,11 @@ export function getPublicSettings() {
     model: active.model,
     providers,
     soundEnabled: getSetting('agent.soundEnabled') !== '0',
-    encryptionAvailable: safeStorage.isEncryptionAvailable()
+    // Onde uma chave salva agora vai ficar: chaveiro do sistema ou
+    // criptografia local. Salvar nunca é recusado por falta de chaveiro.
+    preferredKeyStorage: systemEncryptionAvailable(safeStorage) ? 'system' : 'local',
+    systemEncryptionAvailable: systemEncryptionAvailable(safeStorage),
+    encryptionAvailable: true
   }
 }
 
@@ -99,11 +128,8 @@ export function setApiKey(providerId, apiKey) {
     setSetting(KEY_SETTINGS[provider.id], null)
     return getPublicSettings()
   }
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error('Criptografia do sistema indisponível neste computador — não vou guardar a chave sem proteção.')
-  }
-  const encrypted = safeStorage.encryptString(key).toString('base64')
-  setSetting(KEY_SETTINGS[provider.id], encrypted)
+  const { value } = encryptApiKey(key, keyStorageOptions())
+  setSetting(KEY_SETTINGS[provider.id], value)
   return getPublicSettings()
 }
 
@@ -122,13 +148,7 @@ export function setModel(providerId, model) {
 /** Uso interno do main. Nunca exponha o retorno via IPC. */
 export function getApiKey(providerId = getProviderId()) {
   const provider = requireProvider(providerId)
-  const encrypted = getSetting(KEY_SETTINGS[provider.id])
-  if (!encrypted) return null
-  try {
-    return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
-  } catch {
-    return null
-  }
+  return readStoredKey(provider.id).decrypted?.apiKey ?? null
 }
 
 /** Uso interno do main: provedor ativo + chave + modelo, num retrato só. */
