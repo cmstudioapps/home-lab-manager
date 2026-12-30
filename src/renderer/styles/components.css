@@ -2447,3 +2447,8 @@ select.field__input { cursor: pointer; }
 .run-origin { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-secondary); }
 .run-origin svg { width: 16px; height: 16px; flex-shrink: 0; }
 .run-origin--isolated { color: var(--color-accent); font-weight: 600; }
+.db-tree__file-wrap { display: flex; align-items: center; gap: var(--space-1); }
+.db-tree__file-wrap .db-tree__row { flex: 1; min-width: 0; width: auto; }
+.db-tree__download { width: 32px; height: 32px; flex-shrink: 0; color: var(--color-text-secondary); }
+.db-tree__download svg { width: 16px; height: 16px; }
+.db-tree__download:hover:not(:disabled) { color: var(--color-accent); }

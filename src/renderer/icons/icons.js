@@ -41,6 +41,7 @@ export const icons = {
 
   file: `<svg viewBox="0 0 24 24" ${stroke}><path d="M7 3.5h7l3.5 3.5v13.5H7Z"/><path d="M14 3.5V7h3.5"/></svg>`,
 
+  download: `<svg viewBox="0 0 24 24" ${stroke}><path d="M12 5.5v10"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/><path d="M5 17.5v1.3c0 1 .8 1.7 1.7 1.7h10.6c1 0 1.7-.8 1.7-1.7v-1.3"/></svg>`,
   upload: `<svg viewBox="0 0 24 24" ${stroke}><path d="M12 15.5V5.5"/><path d="M7.5 10l4.5-4.5 4.5 4.5"/><path d="M5 17.5v1.3c0 1 .8 1.7 1.7 1.7h10.6c1 0 1.7-.8 1.7-1.7v-1.3"/></svg>`,
 
   bolt: `<svg viewBox="0 0 24 24" ${stroke}><path d="M13 3 5 13.5h5.5L11 21l8-10.5h-5.5Z"/></svg>`,

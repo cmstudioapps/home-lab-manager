@@ -57,6 +57,7 @@ const api = {
     delete: (id) => invoke('projects:delete', id),
     detectTech: (directory) => invoke('projects:detectTech', directory),
     scanDataFiles: (target) => invoke('projects:scanDataFiles', target),
+    downloadDataFile: (filePath) => invoke('projects:downloadDataFile', filePath),
     openInFolder: (target) => invoke('projects:openInFolder', target),
     pickDirectory: () => invoke('projects:pickDirectory')
   },
@@ -287,7 +288,8 @@ const api = {
     run: (projectId) => invoke('deploy:run', projectId),
     listHistory: (projectId) => invoke('deploy:listHistory', projectId),
     rollback: (projectId, snapshotId) => invoke('deploy:rollback', projectId, snapshotId),
-    exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName)
+    exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName),
+    openSnapshot: (projectId) => invoke('deploy:openSnapshot', projectId)
   },
   monitors: {
     list: () => ipcRenderer.invoke("monitors:list"),

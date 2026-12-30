@@ -4,7 +4,7 @@
 // processes/manager.js — service.js's resolveEffectiveCwd() is the only
 // thing processes/manager.js needs, and it has no dependency back.
 
-import { dialog, BrowserWindow } from 'electron'
+import { dialog, shell, BrowserWindow } from 'electron'
 import * as deployService from './service.js'
 import * as commandsService from '../projects/commands-service.js'
 import * as processManager from '../processes/manager.js'
@@ -67,6 +67,17 @@ export function buildDeployHandlers() {
       assertPositiveInteger(projectId, 'projectId')
       assertOptionalString(snapshotId, 'snapshotId')
       return deployService.rollback(projectId, snapshotId ?? null, { listProjectCommandStatuses })
+    },
+
+    'deploy:openSnapshot': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      if (!deployService.hasDeployment(projectId)) {
+        throw new Error('Nada aplicado ainda neste projeto. Use "Aplicar alterações" primeiro.')
+      }
+      const dir = deployService.currentSnapshotDir(projectId)
+      const error = await shell.openPath(dir)
+      if (error) throw new Error(error)
+      return { opened: dir }
     },
 
     'deploy:exportFolder': async (event, projectId, projectName) => {

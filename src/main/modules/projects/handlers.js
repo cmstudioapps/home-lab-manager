@@ -141,6 +141,35 @@ export function buildProjectsHandlers() {
       return projectsService.scanDataFiles(directory)
     },
 
+    // Baixar uma cópia de um arquivo de dados (banco SQLite ou JSON)
+    // pra onde o usuário escolher. Só leitura na origem; banco em WAL
+    // leva -wal/-shm junto pra cópia não nascer inconsistente.
+    'projects:downloadDataFile': async (event, filePath) => {
+      assertString(filePath, 'filePath')
+      const ext = path.extname(filePath).toLowerCase()
+      if (!['.db', '.sqlite', '.sqlite3', '.json'].includes(ext)) {
+        throw new Error('Só dá pra baixar banco (.db/.sqlite) ou arquivo JSON.')
+      }
+      if (!fs.existsSync(filePath)) throw new Error('Arquivo não encontrado.')
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const result = await dialog.showSaveDialog(win, {
+        title: 'Baixar cópia do arquivo',
+        defaultPath: path.basename(filePath)
+      })
+      if (result.canceled || !result.filePath) return { canceled: true }
+      await fs.promises.copyFile(filePath, result.filePath)
+      const extras = []
+      if (ext !== '.json') {
+        for (const suffix of ['-wal', '-shm']) {
+          if (fs.existsSync(filePath + suffix)) {
+            await fs.promises.copyFile(filePath + suffix, result.filePath + suffix)
+            extras.push(suffix)
+          }
+        }
+      }
+      return { canceled: false, destPath: result.filePath, extras }
+    },
+
     'projects:openInFolder': async (_event, target) => {
       // `target` may be a directory path (card action) or a specific
       // file path (reveal a .db file) — both go through showItemInFolder

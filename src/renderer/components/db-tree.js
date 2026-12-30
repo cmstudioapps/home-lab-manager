@@ -9,6 +9,7 @@
 // affordance + a kind-specific hover hint instead of a vague tooltip.
 
 import { icon } from '../icons/icons.js'
+import { showToast } from './toast.js'
 
 const KIND_ICON = { sqlite: 'sqlite', json: 'json' }
 const KIND_LABEL = { sqlite: 'DB', json: 'JSON' }
@@ -141,7 +142,33 @@ function renderFileNode(node, onOpenFile) {
 
   row.addEventListener('click', () => onOpenFile(node.path))
 
-  return row
+  // Baixar cópia do arquivo (banco/JSON) — botão irmão da linha, porque
+  // botão dentro de botão é inválido e o clique não pode abrir o arquivo.
+  const wrap = document.createElement('div')
+  wrap.className = 'db-tree__file-wrap'
+  const downloadBtn = document.createElement('button')
+  downloadBtn.type = 'button'
+  downloadBtn.className = 'icon-btn db-tree__download'
+  downloadBtn.innerHTML = icon('download')
+  downloadBtn.title = `Baixar cópia de ${node.name}`
+  downloadBtn.setAttribute('aria-label', `Baixar cópia de ${node.name}`)
+  downloadBtn.addEventListener('click', async (e) => {
+    e.stopPropagation()
+    if (downloadBtn.disabled) return
+    downloadBtn.disabled = true
+    try {
+      const result = await window.api.projects.downloadDataFile(node.path)
+      if (!result.canceled) {
+        showToast({ title: 'Arquivo baixado', text: result.destPath })
+      }
+    } catch (err) {
+      showToast({ title: 'Não foi possível baixar', text: err?.message || 'Tente novamente.', variant: 'warn' })
+    } finally {
+      downloadBtn.disabled = false
+    }
+  })
+  wrap.append(row, downloadBtn)
+  return wrap
 }
 
 /**

@@ -145,8 +145,9 @@ export function createDeploySection({ project, loadDataFileTree }) {
   actionsRow.className = 'deploy-actions'
   const applyBtn = createButton({ label: 'Verificando alterações…', variant: 'secondary', icon: icon('rocket') })
   applyBtn.disabled = true
-  const exportBtn = createButton({ label: 'Exportar versão aplicada', variant: 'secondary', icon: icon('archiveBox') })
-  actionsRow.append(applyBtn, exportBtn)
+  const exportBtn = createButton({ label: 'Baixar cópia isolada', variant: 'secondary', icon: icon('download') })
+  const openBtn = createButton({ label: 'Abrir cópia isolada', variant: 'secondary', icon: icon('folder') })
+  actionsRow.append(applyBtn, exportBtn, openBtn)
   card.appendChild(actionsRow)
 
   const includeJson = checkRow({
@@ -240,6 +241,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
         statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}. Nenhuma alteração pendente.`
       }
       exportBtn.disabled = busy || !info.hasDeployment
+      openBtn.disabled = busy || !info.hasDeployment
       // Botão só chama pra ação quando há o que aplicar: nunca aplicado
       // ou alteração pendente de verdade. Sem pendência ele vira estado.
       const canApply = !info.hasDeployment || pending.pending
@@ -353,14 +355,22 @@ export function createDeploySection({ project, loadDataFileTree }) {
     }
   })
 
+  openBtn.addEventListener('click', async () => {
+    try {
+      await window.api.deploy.openSnapshot(project.id)
+    } catch (err) {
+      showToast({ title: 'Não foi possível abrir a cópia', text: err?.message || 'Tente novamente.', variant: 'warn' })
+    }
+  })
+
   exportBtn.addEventListener('click', async () => {
     if (busy) return
     setBusy(true)
     try {
       const result = await window.api.deploy.exportFolder(project.id, project.name)
-      if (!result.canceled) showToast({ title: 'Versão exportada', text: result.destDir })
+      if (!result.canceled) showToast({ title: 'Cópia isolada baixada', text: result.destDir })
     } catch (err) {
-      showToast({ title: 'Não foi possível exportar', text: err?.message || 'Tente novamente.', variant: 'warn' })
+      showToast({ title: 'Não foi possível baixar a cópia', text: err?.message || 'Tente novamente.', variant: 'warn' })
     } finally {
       setBusy(false)
       refresh()
