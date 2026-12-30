@@ -4,12 +4,12 @@
 // antes de qualquer comando arbitrário rodar.
 
 import { showToast } from './toast.js'
+import { renderMarkdown } from './markdown.js'
 
 function stripMarkers(text) {
   return String(text ?? '')
     .replace(/\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?\]\]/g, '')
     .replace(/\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?$/, '') // marcador ainda chegando no stream
-    .trim()
 }
 
 export function createAgentPanel({ project, onCollapse }) {
@@ -62,17 +62,46 @@ export function createAgentPanel({ project, onCollapse }) {
   }
   let streamingEl = null
   let streamingText = ''
+  let streamRenderTimer = null
+  let lastStreamRender = 0
 
-  function scrollDown() {
-    messagesEl.scrollTop = messagesEl.scrollHeight
+  // Um render a cada ~80ms, só no balão em streaming: token a token
+  // remontando/scrollando é o que fazia o balão piscar sem parar.
+  function renderStreaming() {
+    streamRenderTimer = null
+    lastStreamRender = Date.now()
+    const visible = stripMarkers(streamingText)
+    if (!visible.trim()) return
+    if (!streamingEl) streamingEl = addMessage('assistant', '')
+    setMessageContent(streamingEl, 'assistant', visible)
+    scrollDown()
+  }
+  function scheduleStreamingRender() {
+    if (streamRenderTimer) return
+    const wait = Math.max(0, 80 - (Date.now() - lastStreamRender))
+    streamRenderTimer = setTimeout(renderStreaming, wait)
+  }
+  function cancelStreamingRender() {
+    if (streamRenderTimer) clearTimeout(streamRenderTimer)
+    streamRenderTimer = null
+  }
+
+  function scrollDown(force = false) {
+    const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140
+    if (force || nearBottom) messagesEl.scrollTop = messagesEl.scrollHeight
+  }
+
+  function setMessageContent(el, role, text) {
+    if (role === 'assistant') el.replaceChildren(renderMarkdown(text))
+    else el.textContent = text
   }
 
   function addMessage(role, text) {
     const el = document.createElement('div')
     el.className = `agent-msg agent-msg--${role}`
-    el.textContent = text
+    setMessageContent(el, role, text)
     messagesEl.appendChild(el)
-    scrollDown()
+    scrollDown(role === 'user')
     return el
   }
 
@@ -95,6 +124,7 @@ export function createAgentPanel({ project, onCollapse }) {
     inputEl.disabled = value
     if (!value) {
       setStatus('')
+      cancelStreamingRender()
       streamingEl = null
       streamingText = ''
     }
@@ -137,20 +167,20 @@ export function createAgentPanel({ project, onCollapse }) {
     if (!payload || payload.projectId !== project.id) return
     if (payload.type === 'delta') {
       streamingText += payload.text
-      const visible = stripMarkers(streamingText)
-      if (visible) {
-        if (!streamingEl) streamingEl = addMessage('assistant', '')
-        streamingEl.textContent = visible
-        scrollDown()
-      }
+      scheduleStreamingRender()
     } else if (payload.type === 'status') {
       setStatus(payload.state === 'tools' ? 'Usando ferramentas…' : 'Pensando…')
       if (payload.state === 'tools') {
-        streamingText = ''
-        if (streamingEl) {
+        // O texto antes da ferramenta fica na tela como mensagem;
+        // remover o balão aqui fazia ele piscar e sumir a cada rodada.
+        cancelStreamingRender()
+        if (streamingEl && stripMarkers(streamingText).trim()) {
+          setMessageContent(streamingEl, 'assistant', stripMarkers(streamingText))
+        } else if (streamingEl) {
           streamingEl.remove()
-          streamingEl = null
         }
+        streamingEl = null
+        streamingText = ''
       }
     } else if (payload.type === 'tool') {
       setStatus(`Usando ferramenta: ${payload.tool}…`)
@@ -162,8 +192,12 @@ export function createAgentPanel({ project, onCollapse }) {
       beep()
     } else if (payload.type === 'done') {
       beep()
-      if (streamingEl) streamingEl.textContent = payload.text
-      else addMessage('assistant', payload.text)
+      cancelStreamingRender()
+      const finalText = payload.text?.trim() ? payload.text : '(sem resposta)'
+      if (streamingEl) {
+        setMessageContent(streamingEl, 'assistant', finalText)
+        scrollDown()
+      } else addMessage('assistant', finalText)
       streamingEl = null
       streamingText = ''
     } else if (payload.type === 'compacted') {
