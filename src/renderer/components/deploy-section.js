@@ -152,7 +152,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
 
   const includeJson = checkRow({
     label: 'Trazer arquivos JSON no deploy',
-    hint: 'Desmarcado: JSON de dados fica fora da cópia (package.json sempre vai).',
+    hint: 'Desmarcado: JSON de dados do projeto fica fora da cópia (package.json e o node_modules sempre vão intactos).',
     onChange: async (enabled) => { const v = (await window.api.deploy.setIncludeJson(project.id, enabled)).deployIncludeJson; refresh(); return v }
   })
   const includeSqlite = checkRow({
@@ -235,6 +235,8 @@ export function createDeploySection({ project, loadDataFileTree }) {
         statusEl.textContent = info.productionMode
           ? 'Nada aplicado ainda. Clique em "Aplicar alterações" antes de iniciar o servidor.'
           : 'Nada aplicado ainda. Aplique as alterações para congelar a primeira versão.'
+      } else if (pending.reason === 'copy-filter-outdated') {
+        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}, mas essa cópia foi feita com um filtro antigo que podia tirar arquivos das dependências (node_modules). Clique em "Aplicar alterações" pra recopiar completa.`
       } else if (pending.pending) {
         statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)} — há alterações na pasta ainda não aplicadas.`
       } else {

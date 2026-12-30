@@ -412,15 +412,34 @@ async function fingerprint(rootDir, settings) {
 
 export async function hasPendingChanges(projectId) {
   if (!hasDeployment(projectId)) return { deployed: false, pending: false }
+  // Cópia feita com filtro antigo (v1) pode estar sem arquivos das
+  // dependências (JSON dentro de node_modules era excluído) e o
+  // fingerprint não enxerga isso — ele pula node_modules. Conta como
+  // pendente pra reaplicar e recopiar completa.
+  const meta = readMetaSync(currentMetaPath(projectId))
+  if ((meta?.copyFilterVersion ?? 1) < COPY_FILTER_VERSION) {
+    return { deployed: true, pending: true, reason: 'copy-filter-outdated' }
+  }
   const directory = getProjectDirectory(projectId)
   const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory }
   const live = await fingerprint(directory, settings)
-  const baseline = readMetaSync(currentMetaPath(projectId))?.sourceFingerprint?.digest
+  const baseline = meta?.sourceFingerprint?.digest
   if (baseline) return { deployed: true, pending: live.digest !== baseline }
   // Deploy antigo, sem baseline gravado: compara com o snapshot.
   const deployed = await fingerprint(currentSnapshotDir(projectId), settings)
   return { deployed: true, pending: live.digest !== deployed.digest }
 }
+
+/**
+ * Version of the deploy copy filter, stamped into current-meta.json
+ * on every deploy. v1 excluded JSON/SQLite data files everywhere,
+ * including inside node_modules — dependencies lost files like
+ * statuses/codes.json and the frozen copy crashed on require().
+ * v2 only excludes data files outside node_modules. Snapshots made
+ * by an older filter count as pending (see hasPendingChanges) so
+ * re-applying recopies them complete.
+ */
+export const COPY_FILTER_VERSION = 2
 
 const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3']
 const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
@@ -455,7 +474,9 @@ function isDataFileExcluded(fileName, settings) {
 /**
  * Builds the `fs.cp` exclude filter: always skips `.git`; skips JSON
  * data files and SQLite databases unless the user accepted that kind
- * for this project (package.json/package-lock.json always travel);
+ * for this project (package.json/package-lock.json always travel) —
+ * but only OUTSIDE node_modules: dependencies travel intact, their
+ * .json/.db files are code, not project data;
  * when a production db is designated, also skips that file (and its
  * WAL/SHM sidecar files) so the generic folder copy doesn't race a
  * raw byte copy against the dedicated, WAL-safe `.backup()` step
@@ -465,7 +486,7 @@ function isDataFileExcluded(fileName, settings) {
  * @param {string|null} dbSourcePath
  * @param {{ deployIncludeJson: boolean, deployIncludeSqlite: boolean }} settings
  */
-function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
+export function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
   const excludedAbsolute = dbSourcePath
     ? new Set([dbSourcePath, `${dbSourcePath}-wal`, `${dbSourcePath}-shm`, `${dbSourcePath}-journal`])
     : null
@@ -475,6 +496,9 @@ function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
     const segments = relative.split(path.sep)
     if (segments.includes('.git')) return false
     if (excludedAbsolute && excludedAbsolute.has(src)) return false
+    // Dependência vai intacta: JSON/SQLite dentro de node_modules é
+    // parte do pacote (ex.: statuses/codes.json), não dado do projeto.
+    if (segments.includes('node_modules')) return true
     if (isDataFileExcluded(path.basename(src), settings)) return false
     return true
   }
@@ -547,6 +571,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
 
   const sourceFingerprint = await fingerprint(directory, { ...settings, projectDirectory: directory })
   const meta = {
+    copyFilterVersion: COPY_FILTER_VERSION,
     sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
     id: newSnapshotId(),
     deployedAt: new Date().toISOString(),
