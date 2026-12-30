@@ -94,6 +94,13 @@ npm run dist    # empacota um .deb em ./release
 > a janela. `npm run build` nunca precisa de display e deve sempre
 > funcionar.
 
+O bloqueio facial usa só o descriptor facial da `sensive18` (Human +
+tfjs-node). Os outros motores que ela arrasta (OCR, NSFW, Whisper/CLIP,
+ffmpeg, toxicidade), sourcemaps e modelos não faciais são excluídos do
+pacote nas regras `build.files` do `package.json` — em dev continuam
+instalados normalmente. Sem isso o staging passava de 1,4 GB e o
+`app-builder` morria por falta de memória/disco em máquina fraca.
+
 ## Arquitetura
 
 Três camadas do Electron com isolamento rigoroso, uma pasta por domínio:

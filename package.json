@@ -32,15 +32,49 @@
       "buildResources": "build"
     },
     "files": [
-      "out/**/*"
+      "out/**/*",
+      "!**/node_modules/@xenova/**",
+      "!**/node_modules/@huggingface/**",
+      "!**/node_modules/onnxruntime-*/**",
+      "!**/node_modules/sharp/**",
+      "!**/node_modules/@img/**",
+      "!**/node_modules/tesseract.js/**",
+      "!**/node_modules/tesseract.js-core/**",
+      "!**/node_modules/nsfwjs/**",
+      "!**/node_modules/ffmpeg-static/**",
+      "!**/node_modules/fluent-ffmpeg/**",
+      "!**/node_modules/wavefile/**",
+      "!**/node_modules/@tensorflow-models/**",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/@vladmandic/human/dist/human.esm*.js",
+      "!**/node_modules/@vladmandic/human/dist/human.js",
+      "!**/node_modules/@vladmandic/human/dist/human.node-gpu.js",
+      "!**/node_modules/@vladmandic/human/dist/human.node-wasm.js",
+      "!**/node_modules/@vladmandic/human/dist/tfjs.*.js",
+      "!**/node_modules/@vladmandic/human/models/antispoof.*",
+      "!**/node_modules/@vladmandic/human/models/centernet.*",
+      "!**/node_modules/@vladmandic/human/models/emotion.*",
+      "!**/node_modules/@vladmandic/human/models/facemesh.*",
+      "!**/node_modules/@vladmandic/human/models/hand*.{bin,json}",
+      "!**/node_modules/@vladmandic/human/models/iris.*",
+      "!**/node_modules/@vladmandic/human/models/liveness.*",
+      "!**/node_modules/@vladmandic/human/models/movenet*.*",
+      "!**/node_modules/@tensorflow/tfjs/dist/tf.es2017*.js",
+      "!**/node_modules/@tensorflow/tfjs/dist/tf.fesm*.js",
+      "!**/node_modules/@tensorflow/tfjs/dist/tf.js",
+      "!**/node_modules/@tensorflow/tfjs/dist/tf.min.js",
+      "!**/node_modules/@tensorflow/tfjs/dist/*.html",
+      "!**/node_modules/node-pty/prebuilds/darwin-*/**",
+      "!**/node_modules/node-pty/prebuilds/win32-*/**"
     ],
     "asarUnpack": [
       "**/node_modules/sensive18/**",
       "**/node_modules/@tensorflow/**",
       "**/node_modules/@vladmandic/**",
-      "**/node_modules/@xenova/**",
-      "**/node_modules/nsfwjs/**",
-      "**/node_modules/ffmpeg-static/**"
+      "**/node_modules/leo-profanity/**",
+      "**/node_modules/long/**",
+      "**/node_modules/seedrandom/**",
+      "**/node_modules/xor4096/**"
     ],
     "linux": {
       "target": [
