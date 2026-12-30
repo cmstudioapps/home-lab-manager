@@ -1,0 +1,265 @@
+// Painel de chat do agente, à esquerda dentro do projeto.
+// Conversa com a DeepSeek via main (a chave nunca chega aqui),
+// mostra streaming, "usando ferramenta X" e o cartão de confirmação
+// antes de qualquer comando arbitrário rodar.
+
+import { showToast } from './toast.js'
+
+function stripMarkers(text) {
+  return String(text ?? '')
+    .replace(/\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?\]\]/g, '')
+    .replace(/\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?$/, '') // marcador ainda chegando no stream
+    .trim()
+}
+
+export function createAgentPanel({ project, onCollapse }) {
+  const root = document.createElement('aside')
+  root.className = 'agent-panel'
+  root.innerHTML = `
+    <div class="agent-panel__header">
+      <div>
+        <div class="agent-panel__title">Agente</div>
+        <div class="agent-panel__subtitle">DeepSeek · só lê arquivos e banco</div>
+      </div>
+      <div class="agent-panel__header-actions">
+        <button type="button" class="agent-panel__icon-btn" data-action="sound" title="Som ao receber mensagem">Som</button>
+        <button type="button" class="agent-panel__icon-btn" data-action="clear" title="Limpar conversa">Limpar</button>
+        <button type="button" class="agent-panel__icon-btn" data-action="collapse" title="Recolher painel">‹</button>
+      </div>
+    </div>
+    <label class="agent-panel__autonomous" title="Ligado, o agente observa o projeto e avisa aqui quando algo muda. Ele não executa nada nesse modo.">
+      <input type="checkbox" data-action="autonomous" />
+      <span>Modo autônomo — só observa e avisa, não executa nada</span>
+    </label>
+    <div class="agent-panel__messages"></div>
+    <div class="agent-panel__status" hidden></div>
+    <div class="agent-panel__composer">
+      <textarea class="agent-panel__input" rows="2" placeholder="Pergunta ou pede: “inicia o servidor”, “tá no modo isolado?”, “quanto de RAM tá usando?”"></textarea>
+      <button type="button" class="btn btn--primary agent-panel__send">Enviar</button>
+    </div>
+  `
+
+  const messagesEl = root.querySelector('.agent-panel__messages')
+  const statusEl = root.querySelector('.agent-panel__status')
+  const inputEl = root.querySelector('.agent-panel__input')
+  const sendBtn = root.querySelector('.agent-panel__send')
+
+  let busy = false
+  let soundEnabled = true
+  function beep() {
+    if (!soundEnabled) return
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)()
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.frequency.value = 880
+      gain.gain.setValueAtTime(0.04, ctx.currentTime)
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start()
+      osc.stop(ctx.currentTime + 0.35)
+    } catch { /* sem áudio, sem problema */ }
+  }
+  let streamingEl = null
+  let streamingText = ''
+
+  function scrollDown() {
+    messagesEl.scrollTop = messagesEl.scrollHeight
+  }
+
+  function addMessage(role, text) {
+    const el = document.createElement('div')
+    el.className = `agent-msg agent-msg--${role}`
+    el.textContent = text
+    messagesEl.appendChild(el)
+    scrollDown()
+    return el
+  }
+
+  function addCompactedNote() {
+    const el = document.createElement('div')
+    el.className = 'agent-compacted-note'
+    el.textContent = '— conversa antiga compactada num resumo —'
+    messagesEl.appendChild(el)
+    scrollDown()
+  }
+
+  function setStatus(text) {
+    statusEl.hidden = !text
+    statusEl.textContent = text || ''
+  }
+
+  function setBusy(value) {
+    busy = value
+    sendBtn.textContent = value ? 'Cancelar' : 'Enviar'
+    inputEl.disabled = value
+    if (!value) {
+      setStatus('')
+      streamingEl = null
+      streamingText = ''
+    }
+  }
+
+  function addConfirmCard(requestId, comando) {
+    const card = document.createElement('div')
+    card.className = 'agent-confirm'
+    const title = document.createElement('div')
+    title.className = 'agent-confirm__title'
+    title.textContent = 'O agente quer rodar este comando:'
+    const code = document.createElement('code')
+    code.className = 'agent-confirm__code'
+    code.textContent = comando
+    const actions = document.createElement('div')
+    actions.className = 'agent-confirm__actions'
+    const deny = document.createElement('button')
+    deny.type = 'button'
+    deny.className = 'btn btn--secondary'
+    deny.textContent = 'Não rodar'
+    const allow = document.createElement('button')
+    allow.type = 'button'
+    allow.className = 'btn btn--primary'
+    allow.textContent = 'Permitir'
+    const answer = (approved) => {
+      deny.disabled = true
+      allow.disabled = true
+      title.textContent = approved ? 'Comando permitido:' : 'Comando negado:'
+      window.api.agent.confirmResponse(requestId, approved).catch(() => {})
+    }
+    deny.addEventListener('click', () => answer(false))
+    allow.addEventListener('click', () => answer(true))
+    actions.append(deny, allow)
+    card.append(title, code, actions)
+    messagesEl.appendChild(card)
+    scrollDown()
+  }
+
+  const unsubscribe = window.api.agent.onEvent((payload) => {
+    if (!payload || payload.projectId !== project.id) return
+    if (payload.type === 'delta') {
+      streamingText += payload.text
+      const visible = stripMarkers(streamingText)
+      if (visible) {
+        if (!streamingEl) streamingEl = addMessage('assistant', '')
+        streamingEl.textContent = visible
+        scrollDown()
+      }
+    } else if (payload.type === 'status') {
+      setStatus(payload.state === 'tools' ? 'Usando ferramentas…' : 'Pensando…')
+      if (payload.state === 'tools') {
+        streamingText = ''
+        if (streamingEl) {
+          streamingEl.remove()
+          streamingEl = null
+        }
+      }
+    } else if (payload.type === 'tool') {
+      setStatus(`Usando ferramenta: ${payload.tool}…`)
+    } else if (payload.type === 'confirm') {
+      setStatus('Esperando sua confirmação…')
+      addConfirmCard(payload.requestId, payload.comando)
+    } else if (payload.type === 'autonomous') {
+      addMessage('assistant', payload.text)
+      beep()
+    } else if (payload.type === 'done') {
+      beep()
+      if (streamingEl) streamingEl.textContent = payload.text
+      else addMessage('assistant', payload.text)
+      streamingEl = null
+      streamingText = ''
+    } else if (payload.type === 'compacted') {
+      addCompactedNote()
+    } else if (payload.type === 'error') {
+      addMessage('error', payload.message)
+    }
+  })
+
+  async function send() {
+    if (busy) {
+      window.api.agent.cancel(project.id).catch(() => {})
+      return
+    }
+    const text = inputEl.value.trim()
+    if (!text) return
+    inputEl.value = ''
+    addMessage('user', text)
+    setBusy(true)
+    setStatus('Pensando…')
+    try {
+      await window.api.agent.send(project.id, text)
+    } catch (err) {
+      // O erro já veio pelo evento; aqui só garante que não some.
+      if (!messagesEl.lastElementChild?.classList.contains('agent-msg--error')) {
+        addMessage('error', err?.message || 'Algo deu errado.')
+      }
+    } finally {
+      setBusy(false)
+      inputEl.focus()
+    }
+  }
+
+  sendBtn.addEventListener('click', send)
+  inputEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault()
+      send()
+    }
+  })
+  root.querySelector('[data-action="sound"]').addEventListener('click', async (event) => {
+    soundEnabled = !soundEnabled
+    event.currentTarget.textContent = soundEnabled ? 'Som: ligado' : 'Som: desligado'
+    window.api.agent.setSound(soundEnabled).catch(() => {})
+    if (soundEnabled) beep()
+  })
+  root.querySelector('[data-action="autonomous"]').addEventListener('change', async (event) => {
+    const enabled = event.currentTarget.checked
+    try {
+      await window.api.agent.setAutonomous(project.id, enabled)
+      addMessage('assistant', enabled
+        ? 'Modo autônomo ligado: fico observando estado, logs, RAM/CPU e pendências, e aviso aqui quando algo mudar. Não executo nada nesse modo.'
+        : 'Modo autônomo desligado.')
+    } catch (err) {
+      event.currentTarget.checked = !enabled
+      showToast({ title: 'Não consegui mudar o modo autônomo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    }
+  })
+  root.querySelector('[data-action="collapse"]').addEventListener('click', () => onCollapse?.())
+  root.querySelector('[data-action="clear"]').addEventListener('click', async () => {
+    if (busy) return
+    try {
+      await window.api.agent.clearHistory(project.id)
+      messagesEl.replaceChildren()
+      showToast({ title: 'Conversa limpa', text: 'Histórico deste projeto apagado.', variant: 'info' })
+    } catch (err) {
+      showToast({ title: 'Não consegui limpar', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    }
+  })
+
+  ;(async () => {
+    try {
+      const [settings, history, autonomous] = await Promise.all([
+        window.api.agent.getSettings(),
+        window.api.agent.history(project.id),
+        window.api.agent.getAutonomous(project.id).catch(() => ({ autonomous: false }))
+      ])
+      soundEnabled = settings.soundEnabled !== false
+      root.querySelector('[data-action="sound"]').textContent = soundEnabled ? 'Som: ligado' : 'Som: desligado'
+      root.querySelector('[data-action="autonomous"]').checked = autonomous.autonomous
+      if (!settings.hasApiKey) {
+        addMessage('error', 'Falta a chave da DeepSeek. Coloca em Ajustes > Agente (DeepSeek) pra conversar comigo.')
+      }
+      if (history.summary) addCompactedNote()
+      for (const msg of history.messages) addMessage(msg.role, msg.content)
+      if (settings.hasApiKey && history.messages.length === 0 && !history.summary) {
+        addMessage('assistant', `Oi. Eu cuido do servidor do ${project.name}: inicio, paro, vejo modo isolado, RAM/CPU/rede, leio arquivos e consulto o banco (só leitura). O que precisa?`)
+      }
+    } catch (err) {
+      addMessage('error', err?.message || 'Não consegui carregar a conversa.')
+    }
+  })()
+
+  return {
+    element: root,
+    dispose: unsubscribe,
+    focus: () => inputEl.focus()
+  }
+}

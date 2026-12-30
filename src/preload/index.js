@@ -291,6 +291,27 @@ const api = {
     exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName),
     openSnapshot: (projectId) => invoke('deploy:openSnapshot', projectId)
   },
+  agent: {
+    // Chat do agente por projeto (DeepSeek). A chave NUNCA volta pro
+    // renderer: getSettings só diz se tem chave e qual o modelo.
+    getSettings: () => invoke('agent:getSettings'),
+    setApiKey: (apiKey) => invoke('agent:setApiKey', apiKey),
+    setModel: (model) => invoke('agent:setModel', model),
+    setSound: (enabled) => invoke('agent:setSound', enabled),
+    getAutonomous: (projectId) => invoke('agent:getAutonomous', projectId),
+    setAutonomous: (projectId, enabled) => invoke('agent:setAutonomous', projectId, enabled),
+    history: (projectId) => invoke('agent:history', projectId),
+    clearHistory: (projectId) => invoke('agent:clearHistory', projectId),
+    send: (projectId, text) => invoke('agent:send', projectId, text),
+    cancel: (projectId) => invoke('agent:cancel', projectId),
+    confirmResponse: (requestId, approved) => invoke('agent:confirmResponse', requestId, approved),
+    /** Eventos do agente: delta/status/tool/confirm/done/error. */
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('agent:event', listener)
+      return () => ipcRenderer.removeListener('agent:event', listener)
+    }
+  },
   editors: {
     list: () => invoke('editors:list'),
     openProject: (projectId, editorId) => invoke('editors:openProject', projectId, editorId),

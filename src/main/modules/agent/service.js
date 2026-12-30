@@ -1,0 +1,343 @@
+// Serviço do chat do agente: histórico por projeto (SQLite local),
+// prompt do sistema com as ferramentas, confirmação de comando via
+// renderer e cancelamento. A chave nunca sai do main.
+
+import { randomUUID } from 'node:crypto'
+import { BrowserWindow, dialog } from 'electron'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { getDb } from '../../core/db.js'
+import { getProject } from '../projects/service.js'
+import { getApiKey, getModel, isAutonomous, setAutonomousSetting } from './settings.js'
+import { listCommands } from '../projects/commands-service.js'
+import * as processManager from '../processes/manager.js'
+import * as deploy from '../deploy/service.js'
+import * as projmonSampler from '../projmon/sampler.js'
+import { chatDeepSeek } from './deepseek.js'
+import { runAgentLoop, stripMarkers } from './harness.js'
+import { buildTools, TOOL_DOCS } from './tools.js'
+
+const HISTORY_LIMIT = 100
+const CONTEXT_MESSAGES = 20
+const CONFIRM_TIMEOUT_MS = 120000
+
+/** @type {Map<string, (approved: boolean) => void>} */
+const pendingConfirms = new Map()
+/** @type {Map<number, AbortController>} */
+const runningByProject = new Map()
+
+export function listHistory(projectId) {
+  getProject(projectId)
+  const rows = getDb()
+    .prepare('SELECT id, role, content, created_at FROM agent_messages WHERE project_id = ? ORDER BY id DESC LIMIT ?')
+    .all(projectId, HISTORY_LIMIT)
+  return {
+    summary: getSummary(projectId)?.text ?? null,
+    messages: rows.reverse().map((r) => ({ id: r.id, role: r.role, content: r.content, createdAt: r.created_at }))
+  }
+}
+
+function getSummary(projectId) {
+  const row = getDb().prepare('SELECT value FROM settings WHERE key = ?').get(`agent.summary.${projectId}`)
+  try { return row ? JSON.parse(row.value) : null } catch { return null }
+}
+
+function saveSummary(projectId, summary) {
+  getDb()
+    .prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(`agent.summary.${projectId}`, JSON.stringify(summary))
+}
+
+export function clearHistory(projectId) {
+  getDb().prepare('DELETE FROM agent_messages WHERE project_id = ?').run(projectId)
+  getDb().prepare('DELETE FROM settings WHERE key = ?').run(`agent.summary.${projectId}`)
+  return { cleared: true }
+}
+
+function saveMessage(projectId, role, content) {
+  getDb().prepare('INSERT INTO agent_messages (project_id, role, content) VALUES (?, ?, ?)').run(projectId, role, content)
+}
+
+export function resolveConfirm(requestId, approved) {
+  const resolve = pendingConfirms.get(requestId)
+  if (resolve) {
+    pendingConfirms.delete(requestId)
+    resolve(Boolean(approved))
+  }
+  return { ok: true }
+}
+
+export function cancel(projectId) {
+  runningByProject.get(projectId)?.abort()
+  return { ok: true }
+}
+
+function systemPrompt(project) {
+  return [
+    `Você é o agente do Home Lab Manager dentro do projeto "${project.name}" (pasta: ${project.directory}).`,
+    'Responda em português, direto, sem rodeio. Você ajuda a operar este servidor: iniciar/parar, modo isolado, recursos, logs, ler arquivos e consultar bancos.',
+    '',
+    'REGRAS DURAS:',
+    '- Você NÃO altera arquivos. Não existe ferramenta de escrita e você não deve tentar contornar isso com comandos.',
+    '- Banco de dados é somente leitura (SELECT).',
+    '- Comando arbitrário só roda depois que o usuário aprova na tela; se ele negar, não insista.',
+    '- Nunca invente estado: se não sabe, use uma ferramenta pra conferir.',
+    '- "Pasta original" é onde o código é editado; "cópia isolada" é o snapshot congelado do modo produção. Deixe claro de qual está falando.',
+    '',
+    TOOL_DOCS,
+    '',
+    'Como usar: quando precisar de uma ferramenta, responda SOMENTE com o marcador dela (pode ser mais de um, um por linha) e nada mais. Você recebe o resultado e continua. Quando tiver a resposta, responda em texto normal, sem marcadores.'
+  ].join('\n')
+}
+
+/**
+ * @param {number} projectId
+ * @param {string} text
+ * @param {(event: object) => void} emit eventos pro renderer (delta/status/tool/confirm)
+ */
+export async function sendMessage(projectId, text, emit, sender = null) {
+  const project = getProject(projectId)
+  const message = String(text ?? '').trim()
+  if (!message) throw new Error('Mensagem vazia.')
+  if (message.length > 8000) throw new Error('Mensagem longa demais.')
+  if (runningByProject.has(projectId)) throw new Error('O agente já está respondendo neste projeto. Espera ou cancela.')
+
+  const apiKey = getApiKey()
+  if (!apiKey) {
+    throw new Error('Falta a chave da DeepSeek. Coloca em Ajustes > Agente (DeepSeek) e tenta de novo.')
+  }
+
+  const controller = new AbortController()
+  runningByProject.set(projectId, controller)
+  saveMessage(projectId, 'user', message)
+
+  const requestConfirm = ({ comando }) =>
+    new Promise((resolve) => {
+      const requestId = randomUUID()
+      const timer = setTimeout(() => {
+        pendingConfirms.delete(requestId)
+        resolve(false)
+      }, CONFIRM_TIMEOUT_MS)
+      pendingConfirms.set(requestId, (approved) => {
+        clearTimeout(timer)
+        resolve(approved)
+      })
+      emit({ type: 'confirm', requestId, comando })
+    })
+
+  try {
+    const { summary, messages: stored } = listHistory(projectId)
+    const history = stored.slice(-CONTEXT_MESSAGES).map((m) => ({ role: m.role, content: m.content }))
+    const messages = [
+      { role: 'system', content: systemPrompt(project) },
+      ...(summary ? [{ role: 'user', content: `[Resumo da conversa anterior, compactada automaticamente]\n${summary}` }] : []),
+      ...history
+    ]
+
+    const { text: finalText } = await runAgentLoop({
+      messages,
+      tools: buildTools(projectId, { requestConfirm, ...downloadCtx(projectId, sender) }),
+      chat: (msgs, onDelta) =>
+        chatDeepSeek({ apiKey, model: getModel(), messages: msgs, onDelta, signal: controller.signal }),
+      onEvent: emit
+    })
+
+    const clean = stripMarkers(finalText) || 'Sem resposta.'
+    saveMessage(projectId, 'assistant', clean)
+    emit({ type: 'done', text: clean })
+    // Compactação em segundo plano: não trava a resposta nem a UI.
+    maybeCompact(projectId, apiKey, emit).catch(() => {})
+    return { text: clean }
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      emit({ type: 'error', message: 'Cancelado.' })
+      return { text: '', cancelled: true }
+    }
+    emit({ type: 'error', message: err.message })
+    throw err
+  } finally {
+    runningByProject.delete(projectId)
+  }
+}
+
+// ---------------------------------------------------------------------
+// Baixar banco/cópia: diálogo nativo a partir da janela que pediu.
+// ---------------------------------------------------------------------
+function downloadCtx(projectId, sender) {
+  const win = sender ? BrowserWindow.fromWebContents(sender) : BrowserWindow.getAllWindows()[0]
+  return {
+    async downloadFile(filePath) {
+      const result = await dialog.showSaveDialog(win, { title: 'Baixar cópia do arquivo', defaultPath: path.basename(filePath) })
+      if (result.canceled || !result.filePath) return { canceled: true }
+      await fs.copyFile(filePath, result.filePath)
+      for (const suffix of ['-wal', '-shm']) {
+        try { await fs.copyFile(filePath + suffix, result.filePath + suffix) } catch { /* sem sidecar */ }
+      }
+      return { canceled: false, destPath: result.filePath }
+    },
+    async exportSnapshot(projectName) {
+      const result = await dialog.showOpenDialog(win, {
+        title: 'Escolha onde baixar a cópia isolada',
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (result.canceled || result.filePaths.length === 0) return { canceled: true }
+      const { destDir } = await deploy.exportDeployment(projectId, result.filePaths[0], projectName || `projeto-${projectId}`)
+      return { canceled: false, destDir }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+// Modo autônomo: observa e avisa, NUNCA executa. Tools de ação são
+// removidas do harness nesse modo. Só chama o modelo quando algo
+// muda de verdade (queda, pendência nova, erro novo, recurso alto),
+// com cooldown — sem mudança, zero custo de API.
+// ---------------------------------------------------------------------
+const AUTONOMOUS_INTERVAL_MS = 30000
+const AUTONOMOUS_COOLDOWN_MS = 5 * 60 * 1000
+const watchers = new Map() // projectId -> { timer, lastSnapshot, lastModelCallAt }
+
+function broadcast(projectId, payload) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.webContents.isDestroyed()) win.webContents.send('agent:event', { projectId, ...payload })
+  }
+}
+
+async function observationSnapshot(projectId) {
+  const commands = listCommands(projectId).map((cmd) => {
+    const s = processManager.status(cmd.id)
+    const errors = processManager.getOutputBuffer(cmd.id)
+      .filter((l) => /error|erro|exception|falha|failed|EADDRINUSE/i.test(l.line))
+    return { id: cmd.id, nome: cmd.label, estado: s.status, exitCode: s.exitCode, ultimoErro: errors.at(-1)?.line ?? null }
+  })
+  const sample = projmonSampler.getLatestByProject().find((e) => e.projectId === projectId)?.sample ?? null
+  return {
+    comandos: commands,
+    pendente: await deploy.hasPendingChanges(projectId).catch(() => null),
+    modoIsolado: deploy.getProjectDeploySettings(projectId).productionMode,
+    ramBytes: sample?.rssBytes ?? null,
+    cpuPercent: sample?.cpuPercent ?? null
+  }
+}
+
+function relevantChanges(prev, next) {
+  if (!prev) return []
+  const changes = []
+  for (const cmd of next.comandos) {
+    const before = prev.comandos.find((c) => c.id === cmd.id)
+    if (!before) continue
+    if (before.estado !== cmd.estado) changes.push(`"${cmd.nome}" mudou de ${before.estado} para ${cmd.estado}${cmd.exitCode != null ? ` (código ${cmd.exitCode})` : ''}`)
+    else if (cmd.ultimoErro && cmd.ultimoErro !== before.ultimoErro) changes.push(`erro novo em "${cmd.nome}": ${cmd.ultimoErro}`)
+  }
+  if (!prev.pendente && next.pendente) changes.push('apareceu alteração na pasta original esperando aplicar na cópia isolada')
+  if (next.cpuPercent != null && next.cpuPercent > 90 && (prev.cpuPercent ?? 0) <= 90) changes.push(`CPU do projeto passou de 90% (${Math.round(next.cpuPercent)}%)`)
+  return changes
+}
+
+async function autonomousTick(projectId) {
+  const watcher = watchers.get(projectId)
+  if (!watcher) return
+  let snapshot
+  try {
+    snapshot = await observationSnapshot(projectId)
+  } catch {
+    return
+  }
+  const changes = relevantChanges(watcher.lastSnapshot, snapshot)
+  watcher.lastSnapshot = snapshot
+  if (changes.length === 0) return
+  if (Date.now() - watcher.lastModelCallAt < AUTONOMOUS_COOLDOWN_MS) return
+  const apiKey = getApiKey()
+  if (!apiKey || runningByProject.has(projectId)) return
+  watcher.lastModelCallAt = Date.now()
+
+  const project = getProject(projectId)
+  try {
+    const { text } = await runAgentLoop({
+      messages: [
+        { role: 'system', content: systemPrompt(project) + '\n\nMODO AUTÔNOMO: você só observa e avisa. Ferramentas de ação estão bloqueadas. Avise em 1-3 frases o que mudou e se precisa de atenção. Não peça pra executar nada.' },
+        { role: 'user', content: `Observação automática — mudou isto:\n- ${changes.join('\n- ')}\n\nEstado atual: ${JSON.stringify(snapshot)}` }
+      ],
+      tools: buildTools(projectId, { requestConfirm: async () => false, ...downloadCtx(projectId, null) }, { readOnly: true }),
+      chat: (msgs) => chatDeepSeek({ apiKey, model: getModel(), messages: msgs })
+    })
+    const clean = stripMarkers(text)
+    if (clean) {
+      saveMessage(projectId, 'assistant', clean)
+      broadcast(projectId, { type: 'autonomous', text: clean })
+    }
+  } catch {
+    // Sem chave/saldo/rede: fica quieto, tenta na próxima mudança.
+  }
+}
+
+export function setAutonomous(projectId, enabled) {
+  getProject(projectId)
+  setAutonomousSetting(projectId, enabled)
+  const existing = watchers.get(projectId)
+  if (enabled && !existing) {
+    const watcher = { timer: null, lastSnapshot: null, lastModelCallAt: 0 }
+    watchers.set(projectId, watcher)
+    observationSnapshot(projectId).then((s) => { watcher.lastSnapshot = s }).catch(() => {})
+    watcher.timer = setInterval(() => autonomousTick(projectId), AUTONOMOUS_INTERVAL_MS)
+    watcher.timer.unref?.()
+  } else if (!enabled && existing) {
+    clearInterval(existing.timer)
+    watchers.delete(projectId)
+  }
+  return { autonomous: enabled }
+}
+
+export function getAutonomous(projectId) {
+  return { autonomous: isAutonomous(projectId) }
+}
+
+/** Religa observadores que estavam ligados antes de fechar o app. */
+export function restoreAutonomousWatchers() {
+  const rows = getDb().prepare("SELECT key FROM settings WHERE key LIKE 'agent.autonomous.%' AND value = '1'").all()
+  for (const row of rows) {
+    const projectId = Number(row.key.split('.').at(-1))
+    if (Number.isInteger(projectId)) {
+      try { setAutonomous(projectId, true) } catch { /* projeto apagado */ }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------
+// Compactação automática (igual à Lousa IA): passou do limite, as
+// mensagens antigas viram um resumo compacto guardado por projeto,
+// as recentes ficam, e a conversa segue a partir do resumo.
+// ---------------------------------------------------------------------
+const COMPACT_AFTER_MESSAGES = 40
+const COMPACT_KEEP_RECENT = 12
+const compacting = new Set()
+
+async function maybeCompact(projectId, apiKey, emit) {
+  if (compacting.has(projectId)) return
+  const rows = getDb()
+    .prepare('SELECT id, role, content FROM agent_messages WHERE project_id = ? ORDER BY id ASC')
+    .all(projectId)
+  if (rows.length <= COMPACT_AFTER_MESSAGES) return
+  compacting.add(projectId)
+  try {
+    const old = rows.slice(0, -COMPACT_KEEP_RECENT)
+    const previous = getSummary(projectId)?.text
+    const transcript = old.map((m) => `${m.role === 'user' ? 'Usuário' : 'Agente'}: ${m.content}`).join('\n')
+    const summary = await chatDeepSeek({
+      apiKey,
+      model: getModel(),
+      messages: [
+        { role: 'system', content: 'Resuma a conversa abaixo de forma compacta, em português, preservando: decisões, estado do servidor/projeto, problemas encontrados, o que foi feito e o que ficou pendente. Sem inventar nada. Máximo de ~300 palavras.' },
+        { role: 'user', content: `${previous ? `Resumo anterior:\n${previous}\n\n` : ''}Conversa:\n${transcript}` }
+      ]
+    })
+    const clean = stripMarkers(summary)
+    if (!clean) return
+    saveSummary(projectId, { text: clean, upToId: old.at(-1).id, at: new Date().toISOString() })
+    getDb().prepare('DELETE FROM agent_messages WHERE project_id = ? AND id <= ?').run(projectId, old.at(-1).id)
+    emit({ type: 'compacted' })
+    broadcast(projectId, { type: 'compacted' })
+  } finally {
+    compacting.delete(projectId)
+  }
+}

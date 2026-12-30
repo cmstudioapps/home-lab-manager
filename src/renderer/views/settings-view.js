@@ -183,5 +183,100 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
   // system-wide threshold that the governor evaluates against.
   section.appendChild(createGovernorSettingsSection())
 
+  // Agente DeepSeek: a chave é digitada aqui, vai pro main e nunca
+  // volta — a tela só sabe se tem chave salva ou não.
+  const agentCard = document.createElement('div')
+  agentCard.className = 'card'
+  agentCard.innerHTML = `
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Agente (DeepSeek)</div>
+        <div class="settings-row__hint">Chat dentro de cada projeto. A chave fica guardada criptografada neste computador e nunca aparece de novo na tela.</div>
+      </div>
+      <span class="status-pill" id="agent-key-status">Verificando…</span>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Chave da API</div>
+        <div class="settings-row__hint">Pega em platform.deepseek.com. Salvar vazio remove a chave.</div>
+      </div>
+      <div style="display:flex;gap:var(--space-2)">
+        <input type="password" id="agent-key-input" placeholder="sk-…" autocomplete="off" style="min-width:220px" />
+        <button type="button" class="btn btn--primary" id="agent-key-save">Salvar chave</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Som ao receber mensagem</div>
+        <div class="settings-row__hint">Um sonzinho discreto quando o agente manda mensagem.</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="agent-sound-input" aria-label="Som do agente" /><span class="switch__slider"></span></label>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Modelo</div>
+        <div class="settings-row__hint">deepseek-chat é o rápido e barato. deepseek-reasoner pensa mais e custa mais.</div>
+      </div>
+      <select id="agent-model-select">
+        <option value="deepseek-chat">deepseek-chat</option>
+        <option value="deepseek-reasoner">deepseek-reasoner</option>
+      </select>
+    </div>
+  `
+  section.appendChild(agentCard)
+
+  const keyStatus = agentCard.querySelector('#agent-key-status')
+  const keyInput = agentCard.querySelector('#agent-key-input')
+  const keySave = agentCard.querySelector('#agent-key-save')
+  const modelSelect = agentCard.querySelector('#agent-model-select')
+  const soundInput = agentCard.querySelector('#agent-sound-input')
+
+  function renderAgentSettings(settings) {
+    keyStatus.textContent = settings.hasApiKey ? 'Chave salva' : 'Sem chave'
+    if (![...modelSelect.options].some((o) => o.value === settings.model)) {
+      const opt = document.createElement('option')
+      opt.value = settings.model
+      opt.textContent = settings.model
+      modelSelect.appendChild(opt)
+    }
+    modelSelect.value = settings.model
+    soundInput.checked = settings.soundEnabled !== false
+  }
+  window.api.agent.getSettings().then(renderAgentSettings).catch(() => {
+    keyStatus.textContent = 'Indisponível'
+  })
+  keySave.addEventListener('click', async () => {
+    keySave.disabled = true
+    try {
+      const settings = await window.api.agent.setApiKey(keyInput.value)
+      keyInput.value = ''
+      renderAgentSettings(settings)
+      showToast({
+        title: settings.hasApiKey ? 'Chave salva' : 'Chave removida',
+        text: settings.hasApiKey ? 'O agente já pode conversar nos projetos.' : 'O agente fica desligado até salvar outra chave.',
+        variant: 'info'
+      })
+    } catch (err) {
+      showToast({ title: 'Não consegui salvar a chave', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    } finally {
+      keySave.disabled = false
+    }
+  })
+  soundInput.addEventListener('change', async () => {
+    try {
+      renderAgentSettings(await window.api.agent.setSound(soundInput.checked))
+    } catch {
+      soundInput.checked = !soundInput.checked
+    }
+  })
+  modelSelect.addEventListener('change', async () => {
+    try {
+      renderAgentSettings(await window.api.agent.setModel(modelSelect.value))
+      showToast({ title: 'Modelo atualizado', text: `Agora o agente usa ${modelSelect.value}.`, variant: 'info' })
+    } catch (err) {
+      showToast({ title: 'Não consegui trocar o modelo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    }
+  })
+
   return { element: section, themeToggleEl }
 }

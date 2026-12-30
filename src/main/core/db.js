@@ -266,6 +266,25 @@ const MIGRATIONS = [
         ALTER TABLE projects ADD COLUMN deploy_include_sqlite INTEGER NOT NULL DEFAULT 0;
       `)
     }
+  },
+  {
+    // Chat do agente (DeepSeek) por projeto: histórico local, some
+    // junto com o projeto. A chave da API NÃO mora aqui — fica
+    // criptografada via safeStorage na tabela settings.
+    name: '011_agent_chat',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agent_messages (
+          id         INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          role       TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+          content    TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_messages_project
+          ON agent_messages(project_id, id);
+      `)
+    }
   }
 ]
 

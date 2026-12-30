@@ -55,6 +55,7 @@
     "better-sqlite3": "^11.10.0",
     "node-pty": "^1.1.0",
     "systeminformation": "^5.33.34",
+    "tools-llm": "^2.0.0",
     "uplot": "^1.6.32"
   }
 }

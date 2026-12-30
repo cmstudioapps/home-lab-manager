@@ -25,6 +25,8 @@ import { buildProjmonHandlers } from './modules/projmon/handlers.js'
 import { buildUrlMonitorHandlers } from './modules/url-monitor/handlers.js'
 import { buildDeployHandlers } from './modules/deploy/handlers.js'
 import { buildEditorsHandlers } from './modules/editors/handlers.js'
+import { buildAgentHandlers } from './modules/agent/handlers.js'
+import { restoreAutonomousWatchers } from './modules/agent/service.js'
 import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
 import * as projmonGovernor from './modules/projmon/governor.js'
@@ -284,6 +286,8 @@ async function bootstrap() {
   registerHandlers(buildUrlMonitorHandlers())
   registerHandlers(buildDeployHandlers())
   registerHandlers(buildEditorsHandlers())
+  registerHandlers(buildAgentHandlers())
+  restoreAutonomousWatchers()
   startUrlMonitors()
   wireNativeThemeBroadcast()
   wireProcessEventsBroadcast()

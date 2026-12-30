@@ -40,6 +40,7 @@ import { createCommandsHero, destroyCommandsRegistry } from '../components/comma
 import { createActionsSection } from '../components/actions-section.js'
 import { createDeploySection } from '../components/deploy-section.js'
 import { createEditorButton } from '../components/editor-buttons.js'
+import { createAgentPanel } from '../components/agent-panel.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
@@ -138,12 +139,37 @@ export function renderProjectDetailView({ project, onBack }) {
   const section = document.createElement('section')
   section.className = 'project-detail'
 
+  // Chat do agente à esquerda, projeto à direita. Recolhível; a
+  // preferência fica lembrada. O conteúdo do projeto vai pra coluna
+  // principal sem mudar nada do que já existia.
+  const layout = document.createElement('div')
+  layout.className = 'project-layout'
+  const mainColumn = document.createElement('div')
+  mainColumn.className = 'project-layout__main'
+  let agentPanel = null
+  const agentToggleBtn = createButton({ label: 'Agente', variant: 'secondary' })
+  function setAgentOpen(open) {
+    localStorage.setItem('homelab:agentPanelOpen', open ? '1' : '0')
+    agentToggleBtn.style.display = open ? 'none' : ''
+    if (open && !agentPanel) {
+      agentPanel = createAgentPanel({ project, onCollapse: () => setAgentOpen(false) })
+      layout.prepend(agentPanel.element)
+    } else if (!open && agentPanel) {
+      agentPanel.dispose()
+      agentPanel.element.remove()
+      agentPanel = null
+    }
+  }
+  agentToggleBtn.addEventListener('click', () => setAgentOpen(true))
+  layout.appendChild(mainColumn)
+  section.appendChild(layout)
+
   const backBtn = document.createElement('button')
   backBtn.type = 'button'
   backBtn.className = 'detail-back'
   backBtn.innerHTML = `${icon('arrowLeft')}<span>Projetos</span>`
   backBtn.addEventListener('click', onBack)
-  section.appendChild(backBtn)
+  mainColumn.appendChild(backBtn)
 
   const header = document.createElement('div')
   header.className = 'view-header'
@@ -172,21 +198,22 @@ export function renderProjectDetailView({ project, onBack }) {
       console.error('projects:openInFolder failed', err)
     }
   })
+  headerActions.appendChild(agentToggleBtn)
   headerActions.appendChild(openFolderBtn)
   const editorBtn = createEditorButton({ project })
   headerActions.appendChild(editorBtn.element)
   header.appendChild(headerActions)
 
-  section.appendChild(header)
+  mainColumn.appendChild(header)
 
   // ---- Segmented tab bar ----------------------------------------------
   const tabBar = document.createElement('div')
   tabBar.className = 'detail-tabs'
-  section.appendChild(tabBar)
+  mainColumn.appendChild(tabBar)
 
   const tabBody = document.createElement('div')
   tabBody.className = 'detail-tab-body'
-  section.appendChild(tabBody)
+  mainColumn.appendChild(tabBody)
 
   let activeTabId = TAB_IDS.OVERVIEW
   /** @type {Map<string, { element: HTMLElement, dispose?: () => void }>} tabId -> mounted content, kept so switching tabs doesn't rebuild heavy views (sqlite/terminal) needlessly unless explicitly disposed */
@@ -1039,6 +1066,7 @@ export function renderProjectDetailView({ project, onBack }) {
 
   renderTabBar()
   renderTabBody()
+  setAgentOpen(localStorage.getItem('homelab:agentPanelOpen') !== '0')
 
   return section
 }
