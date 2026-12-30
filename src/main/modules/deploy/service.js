@@ -713,12 +713,11 @@ function isDataFileExcluded(fileName, settings) {
 }
 
 /**
- * Builds the `fs.cp` exclude filter: always skips `.git`; skips JSON
- * data files and SQLite databases unless the user accepted that kind
- * for this project (configuration JSON always travels, see
- * isConfigJson) —
- * but only OUTSIDE node_modules: dependencies travel intact, their
- * .json/.db files are code, not project data;
+ * Builds the `fs.cp` exclude filter: node_modules travels COMPLETE,
+ * nothing is ever taken out of it (JSON, SQLite, .git — anything).
+ * Outside node_modules: always skips `.git`; skips JSON data files
+ * and SQLite databases unless the user accepted that kind for this
+ * project (configuration JSON always travels, see isConfigJson);
  * when a production db is designated, also skips that file (and its
  * WAL/SHM sidecar files) so the generic folder copy doesn't race a
  * raw byte copy against the dedicated, WAL-safe `.backup()` step
@@ -736,11 +735,13 @@ export function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
   return (src) => {
     const relative = path.relative(projectDirectory, src)
     const segments = relative.split(path.sep)
+    // node_modules vai COMPLETO, sempre (Caio, 2026-12-30): nada sai
+    // de dentro dele — JSON, SQLite, .git, o que for. É parte do
+    // pacote (ex.: statuses/codes.json), não dado do projeto. Vale
+    // pro projeto e pras pastas extras, que usam este mesmo filtro.
+    if (segments.includes('node_modules')) return true
     if (segments.includes('.git')) return false
     if (excludedAbsolute && excludedAbsolute.has(src)) return false
-    // Dependência vai intacta: JSON/SQLite dentro de node_modules é
-    // parte do pacote (ex.: statuses/codes.json), não dado do projeto.
-    if (segments.includes('node_modules')) return true
     if (isDataFileExcluded(path.basename(src), settings)) return false
     return true
   }
