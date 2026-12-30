@@ -4,6 +4,16 @@
 // user clicked "Deployar". Editing files in the live project directory
 // never affects the running process until an explicit deploy.
 //
+// PRINCÍPIO (Caio, 2026-12-30): "A cópia isolada é uma réplica
+// perfeita da original. A única diferença é que ela é protegida de
+// alteração surpresa." Tudo que o servidor enxerga na original tem
+// que existir igual na isolada: pastas irmãs referenciadas
+// (../siteweb), config JSON, .env, node_modules intacto. Única
+// exceção, definida pelo próprio Caio: JSON/SQLite de DADOS ficam
+// fora por padrão (só com opt-in) — dado de produção não é réplica
+// do dado de dev. Qualquer filtro novo tem que passar por esse
+// princípio antes de entrar.
+//
 // Mirrors the same guarantee for one designated database file per
 // project: a "production" copy is taken via better-sqlite3's WAL-safe
 // `.backup()` API (never a raw byte copy, which could grab an
@@ -49,6 +59,33 @@ export function currentSnapshotDir(projectId) {
 
 function dbDeployDir(projectId) {
   return path.join(projectDeployDir(projectId), 'db')
+}
+
+/**
+ * Pastas extras: pasta irmã que o projeto referencia com ../nome
+ * (ex.: serverCenter serve as páginas de ../siteweb). Na cópia
+ * isolada ela entra como IRMÃ do snapshot —
+ * deployments/<id>/current ao lado de deployments/<id>/siteweb —
+ * pra o ../siteweb continuar resolvendo igual na pasta original.
+ * Sem isso a página servida de fora do projeto dá Cannot GET.
+ */
+const RESERVED_DEPLOY_NAMES = new Set(['current', 'history', 'db', 'current-meta.json'])
+
+function extraFolderDir(projectId, name) {
+  return path.join(projectDeployDir(projectId), name)
+}
+
+function isSafeExtraName(name) {
+  return (
+    typeof name === 'string' &&
+    name.length > 0 &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    name !== '.' &&
+    name !== '..' &&
+    !name.startsWith('_tmp-') &&
+    !RESERVED_DEPLOY_NAMES.has(name)
+  )
 }
 
 // ---------------------------------------------------------------------
@@ -137,6 +174,15 @@ async function archiveCurrent(projectId) {
   await fs.rm(entryDir, { recursive: true, force: true })
   await fs.mkdir(entryDir, { recursive: true })
   await fs.rename(currentDir, path.join(entryDir, 'snapshot'))
+  // Pastas extras daquela versão vão junto pro histórico, senão o
+  // rollback restauraria código apontando pra ../siteweb de outra época.
+  for (const extra of meta.extraFolders || []) {
+    if (!isSafeExtraName(extra?.name)) continue
+    const src = extraFolderDir(projectId, extra.name)
+    if (!fsSync.existsSync(src)) continue
+    await fs.mkdir(path.join(entryDir, 'extras'), { recursive: true })
+    await fs.rename(src, path.join(entryDir, 'extras', extra.name))
+  }
   await writeMeta(path.join(entryDir, 'meta.json'), meta)
   return meta
 }
@@ -173,6 +219,15 @@ export async function rollback(projectId, snapshotId, { listProjectCommandStatus
 
   await archiveCurrent(projectId)
   await fs.rename(targetSnapshot, currentSnapshotDir(projectId))
+  // Extras da versão alvo voltam a ser irmãs do snapshot. Extra que
+  // só existia na versão arquivada já saiu daqui com ela.
+  for (const extra of target.extraFolders || []) {
+    if (!isSafeExtraName(extra?.name)) continue
+    const src = path.join(entryDir, 'extras', extra.name)
+    if (!fsSync.existsSync(src)) continue
+    await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
+    await fs.rename(src, extraFolderDir(projectId, extra.name))
+  }
   await fs.rm(entryDir, { recursive: true, force: true })
   await writeMeta(currentMetaPath(projectId), target)
   await pruneHistory(projectId)
@@ -214,8 +269,69 @@ export function getProjectDeploySettings(projectId) {
     productionDbSourcePath: row.production_db_source_path,
     lastDeployedAt: row.last_deployed_at,
     deployIncludeJson: Boolean(row.deploy_include_json),
-    deployIncludeSqlite: Boolean(row.deploy_include_sqlite)
+    deployIncludeSqlite: Boolean(row.deploy_include_sqlite),
+    extraFolders: listExtraFolders(projectId)
   }
+}
+
+/** Pastas extras configuradas, na ordem em que foram adicionadas. */
+export function listExtraFolders(projectId) {
+  const db = getDb()
+  return db
+    .prepare('SELECT id, source_path, name FROM deploy_extra_folders WHERE project_id = ? ORDER BY id')
+    .all(projectId)
+    .map((row) => ({ id: row.id, sourcePath: row.source_path, name: row.name }))
+}
+
+/**
+ * Adiciona uma pasta extra: copiada como irmã do snapshot a cada
+ * aplicar, pra referência ../nome resolver igual na isolada
+ * (réplica perfeita). Só pasta fora do projeto — dentro já vai
+ * junto; ancestral do projeto copiaría o projeto inteiro de novo.
+ */
+export function addExtraFolder(projectId, sourcePath) {
+  const directory = getProjectDirectory(projectId)
+  const resolved = path.resolve(sourcePath)
+  const name = path.basename(resolved)
+  if (!isSafeExtraName(name)) {
+    throw new Error(`"${name}" não pode ser pasta extra: o nome é reservado do deploy.`)
+  }
+  let stat
+  try {
+    stat = fsSync.statSync(resolved)
+  } catch {
+    throw new Error(`Pasta não encontrada: ${resolved}`)
+  }
+  if (!stat.isDirectory()) throw new Error(`Não é uma pasta: ${resolved}`)
+  const relToProject = path.relative(directory, resolved)
+  if (relToProject === '') throw new Error('Essa é a própria pasta do projeto, ela já vai na cópia.')
+  if (!relToProject.startsWith('..') && !path.isAbsolute(relToProject)) {
+    throw new Error('Essa pasta fica dentro do projeto, ela já vai junto na cópia isolada.')
+  }
+  const relProjectToExtra = path.relative(resolved, directory)
+  if (!relProjectToExtra.startsWith('..') && !path.isAbsolute(relProjectToExtra)) {
+    throw new Error('Essa pasta contém o projeto inteiro. Adicione a pasta irmã específica (ex.: siteweb).')
+  }
+  const db = getDb()
+  try {
+    db.prepare('INSERT INTO deploy_extra_folders (project_id, source_path, name) VALUES (?, ?, ?)').run(
+      projectId,
+      resolved,
+      name
+    )
+  } catch {
+    throw new Error(`Já existe uma pasta extra chamada "${name}" neste projeto.`)
+  }
+  return getProjectDeploySettings(projectId)
+}
+
+export function removeExtraFolder(projectId, name) {
+  const db = getDb()
+  const result = db
+    .prepare('DELETE FROM deploy_extra_folders WHERE project_id = ? AND name = ?')
+    .run(projectId, name)
+  if (result.changes === 0) throw new Error('Pasta extra não encontrada.')
+  return getProjectDeploySettings(projectId)
 }
 
 function getProjectDirectory(projectId) {
@@ -363,7 +479,7 @@ const FINGERPRINT_MAX_ENTRIES = 20000
 const FINGERPRINT_HASH_MAX_BYTES = 1024 * 1024
 const SKIP_DIR_NAMES = new Set(['.git', 'node_modules'])
 
-async function fingerprint(rootDir, settings) {
+async function fingerprint(rootDir, settings, relPrefix = '') {
   const hash = createHash('sha256')
   let fileCount = 0
   let totalSize = 0
@@ -406,8 +522,31 @@ async function fingerprint(rootDir, settings) {
     }
   }
 
-  await walk(rootDir, '')
+  await walk(rootDir, relPrefix)
   return { digest: hash.digest('hex'), fileCount, totalSize, truncated: budget > FINGERPRINT_MAX_ENTRIES }
+}
+
+/**
+ * Impressão digital do que o servidor enxerga: projeto + pastas
+ * extras (prefixo ../nome/, igual à referência no código). Sem
+ * extras é o fingerprint do projeto puro, pra baseline antiga
+ * continuar comparável e não gerar pendência falsa.
+ */
+async function combinedFingerprint(directory, settings) {
+  const project = await fingerprint(directory, { ...settings, projectDirectory: directory })
+  const extras = settings.extraFolders || []
+  if (extras.length === 0) return project
+  const hash = createHash('sha256')
+  hash.update(`projeto\0${project.digest}\0`)
+  let fileCount = project.fileCount
+  let totalSize = project.totalSize
+  for (const extra of [...extras].sort((a, b) => a.name.localeCompare(b.name))) {
+    const fp = await fingerprint(extra.sourcePath, { ...settings, productionDbSourcePath: null }, `../${extra.name}`)
+    hash.update(`extra\0${extra.name}\0${fp.digest}\0`)
+    fileCount += fp.fileCount
+    totalSize += fp.totalSize
+  }
+  return { digest: hash.digest('hex'), fileCount, totalSize }
 }
 
 export async function hasPendingChanges(projectId) {
@@ -422,7 +561,16 @@ export async function hasPendingChanges(projectId) {
   }
   const directory = getProjectDirectory(projectId)
   const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory }
-  const live = await fingerprint(directory, settings)
+  // Pasta extra adicionada/removida depois do último aplicar, ou
+  // cópia da extra sumida do disco: pendente, pra reaplicar e a
+  // isolada voltar a ser réplica do que o servidor enxerga.
+  const configuredNames = (settings.extraFolders || []).map((e) => e.name).sort()
+  const deployedNames = (meta?.extraFolders || []).map((e) => e.name).sort()
+  const extrasMissing = configuredNames.some((name) => !fsSync.existsSync(extraFolderDir(projectId, name)))
+  if (JSON.stringify(configuredNames) !== JSON.stringify(deployedNames) || extrasMissing) {
+    return { deployed: true, pending: true, reason: 'extra-folders-changed' }
+  }
+  const live = await combinedFingerprint(directory, settings)
   const baseline = meta?.sourceFingerprint?.digest
   if (baseline) return { deployed: true, pending: live.digest !== baseline }
   // Deploy antigo, sem baseline gravado: compara com o snapshot.
@@ -596,16 +744,41 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
 
   assertNotRunning(listProjectCommandStatuses, projectId, 'aplicar as alterações')
 
+  const extras = settings.extraFolders || []
+  for (const extra of extras) {
+    if (!fsSync.existsSync(extra.sourcePath)) {
+      throw new Error(
+        `Pasta extra "${extra.name}" não encontrada em ${extra.sourcePath}. Corrija ou remova ela na aba Produção antes de aplicar.`
+      )
+    }
+  }
+
   const rootDir = projectDeployDir(projectId)
   const tmpDir = path.join(rootDir, `_tmp-${Date.now()}`)
+  const tmpExtrasDir = path.join(rootDir, `_tmp-extras-${Date.now()}`)
   const currentDir = currentSnapshotDir(projectId)
 
   await fs.mkdir(rootDir, { recursive: true })
   await fs.rm(tmpDir, { recursive: true, force: true })
-  await fs.cp(directory, tmpDir, {
-    recursive: true,
-    filter: buildCopyFilter(directory, productionDbSourcePath, settings)
-  })
+  await fs.rm(tmpExtrasDir, { recursive: true, force: true })
+  try {
+    await fs.cp(directory, tmpDir, {
+      recursive: true,
+      filter: buildCopyFilter(directory, productionDbSourcePath, settings)
+    })
+    // Extras com o MESMO filtro do projeto (réplica perfeita, mesma
+    // exceção de dado JSON/SQLite), prontas pra virar irmãs.
+    for (const extra of extras) {
+      await fs.cp(extra.sourcePath, path.join(tmpExtrasDir, extra.name), {
+        recursive: true,
+        filter: buildCopyFilter(extra.sourcePath, null, settings)
+      })
+    }
+  } catch (err) {
+    await fs.rm(tmpDir, { recursive: true, force: true })
+    await fs.rm(tmpExtrasDir, { recursive: true, force: true })
+    throw err
+  }
 
   // Db snapshot goes into the NEW snapshot before the swap: if it
   // fails, current stays untouched instead of new code without db.
@@ -613,7 +786,7 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
   }
 
-  const sourceFingerprint = await fingerprint(directory, { ...settings, projectDirectory: directory })
+  const sourceFingerprint = await combinedFingerprint(directory, settings)
   const meta = {
     copyFilterVersion: COPY_FILTER_VERSION,
     sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
@@ -622,13 +795,20 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     hasProductionDb: Boolean(productionDbSourcePath),
     productionDbRelativePath: productionDbSourcePath
       ? path.relative(directory, productionDbSourcePath)
-      : null
+      : null,
+    extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath }))
   }
 
-  // Atomic-ish swap: current -> history (kept for rollback, last
-  // HISTORY_LIMIT), new tmp -> current.
+  // Atomic-ish swap: current (+ extras da versão antiga) -> history
+  // (kept for rollback, last HISTORY_LIMIT), new tmp -> current e
+  // cada extra nova vira irmã do snapshot: ../nome resolve igual.
   await archiveCurrent(projectId)
   await fs.rename(tmpDir, currentDir)
+  for (const extra of extras) {
+    await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
+    await fs.rename(path.join(tmpExtrasDir, extra.name), extraFolderDir(projectId, extra.name))
+  }
+  await fs.rm(tmpExtrasDir, { recursive: true, force: true })
   await writeMeta(currentMetaPath(projectId), meta)
   await pruneHistory(projectId)
 
@@ -657,6 +837,84 @@ export async function exportDeployment(projectId, destinationParentDir, projectN
   const safeName = projectName.replace(/[^a-zA-Z0-9-_]+/g, '-')
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const destDir = path.join(destinationParentDir, `${safeName}-deploy-${stamp}`)
-  await fs.cp(currentSnapshotDir(projectId), destDir, { recursive: true })
-  return { destDir }
+  const meta = readMetaSync(currentMetaPath(projectId))
+  const extras = (meta?.extraFolders || []).filter(
+    (e) => isSafeExtraName(e?.name) && fsSync.existsSync(extraFolderDir(projectId, e.name))
+  )
+  if (extras.length === 0) {
+    await fs.cp(currentSnapshotDir(projectId), destDir, { recursive: true })
+    return { destDir, extraFolders: [] }
+  }
+  // Com extras, o download mantém a estrutura de irmãs: projeto numa
+  // pasta e cada extra ao lado, pra ../nome resolver igual fora daqui.
+  await fs.cp(currentSnapshotDir(projectId), path.join(destDir, safeName), { recursive: true })
+  for (const extra of extras) {
+    await fs.cp(extraFolderDir(projectId, extra.name), path.join(destDir, extra.name), { recursive: true })
+  }
+  return { destDir, extraFolders: extras.map((e) => e.name) }
+}
+
+/**
+ * Detecta pasta irmã referenciada no código (../nome ou
+ * path.join(__dirname, '..', 'nome')) que existe ao lado do projeto
+ * e ainda não é extra — pra UI sugerir adicionar com um clique.
+ * Varredura limitada: sem node_modules/.git, só código, arquivo
+ * pequeno. Sugestão, nunca adição automática.
+ */
+export async function suggestExtraFolders(projectId) {
+  const directory = getProjectDirectory(projectId)
+  const configured = new Set(listExtraFolders(projectId).map((e) => e.name))
+  const parentDir = path.dirname(directory)
+  const refs = new Map()
+  const codeExts = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.json'])
+  let budget = 3000
+
+  async function walk(dir) {
+    if (budget <= 0) return
+    let entries
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      if (budget <= 0) return
+      budget -= 1
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (SKIP_DIR_NAMES.has(entry.name) || ['dist', 'build', '.next', 'vendor'].includes(entry.name)) continue
+        await walk(full)
+        continue
+      }
+      if (!entry.isFile() || !codeExts.has(path.extname(entry.name).toLowerCase())) continue
+      let text
+      try {
+        const stat = await fs.stat(full)
+        if (stat.size > 256 * 1024) continue
+        text = await fs.readFile(full, 'utf8')
+      } catch {
+        continue
+      }
+      for (const pattern of [/\.\.\/([A-Za-z0-9][A-Za-z0-9._-]*)/g, /['"]\.\.['"]\s*,\s*['"]([A-Za-z0-9][A-Za-z0-9._-]*)['"]/g]) {
+        for (const match of text.matchAll(pattern)) {
+          refs.set(match[1], (refs.get(match[1]) || 0) + 1)
+        }
+      }
+    }
+  }
+
+  await walk(directory)
+  const suggestions = []
+  for (const [name, references] of refs) {
+    if (!isSafeExtraName(name) || configured.has(name)) continue
+    if (name === path.basename(directory)) continue
+    const sourcePath = path.join(parentDir, name)
+    try {
+      if (!fsSync.statSync(sourcePath).isDirectory()) continue
+    } catch {
+      continue
+    }
+    suggestions.push({ name, sourcePath, references })
+  }
+  return suggestions.sort((a, b) => b.references - a.references)
 }

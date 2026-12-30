@@ -287,6 +287,25 @@ const MIGRATIONS = [
           ON agent_messages(project_id, id);
       `)
     }
+  },
+  {
+    // Pastas extras do deploy: pasta irmã que o projeto referencia
+    // (ex.: serverCenter serve ../siteweb). Sem ela na cópia isolada
+    // o ../siteweb não resolve e a página dá Cannot GET. Cada extra
+    // é copiada como irmã do snapshot (deployments/<id>/siteweb).
+    name: '012_deploy_extra_folders',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS deploy_extra_folders (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          source_path TEXT NOT NULL,
+          name TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+          UNIQUE(project_id, name)
+        );
+      `)
+    }
   }
 ]
 

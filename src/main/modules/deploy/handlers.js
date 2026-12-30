@@ -48,6 +48,32 @@ export function buildDeployHandlers() {
       return deployService.setProductionDbSource(projectId, dbPath ?? null)
     },
 
+    // Pasta extra: sem caminho abre o seletor; com caminho (sugestão
+    // detectada no código) adiciona direto. Validação no service.
+    'deploy:addExtraFolder': async (event, projectId, sourcePath) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertOptionalString(sourcePath, 'sourcePath')
+      if (sourcePath) return deployService.addExtraFolder(projectId, sourcePath)
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const result = await dialog.showOpenDialog(win, {
+        title: 'Escolha a pasta extra (irmã do projeto, ex.: siteweb)',
+        properties: ['openDirectory']
+      })
+      if (result.canceled || result.filePaths.length === 0) return { canceled: true }
+      return { canceled: false, ...deployService.addExtraFolder(projectId, result.filePaths[0]) }
+    },
+
+    'deploy:removeExtraFolder': async (_event, projectId, name) => {
+      assertPositiveInteger(projectId, 'projectId')
+      assertOptionalString(name, 'name')
+      return deployService.removeExtraFolder(projectId, name)
+    },
+
+    'deploy:suggestExtraFolders': async (_event, projectId) => {
+      assertPositiveInteger(projectId, 'projectId')
+      return deployService.suggestExtraFolders(projectId)
+    },
+
     'deploy:hasPendingChanges': async (_event, projectId) => {
       assertPositiveInteger(projectId, 'projectId')
       return deployService.hasPendingChanges(projectId)

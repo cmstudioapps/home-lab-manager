@@ -107,8 +107,12 @@ export function createDeploySection({ project, loadDataFileTree }) {
       <div class="section-title">Produção</div>
       <div class="section-hint">
         Com o modo produção ligado, o servidor roda de uma cópia congelada
-        do projeto. Alterar a pasta original não muda nada no ar — só
-        entra quando você clicar em "Aplicar alterações".
+        do projeto. A cópia isolada é uma réplica perfeita da original —
+        pastas irmãs, config, .env, node_modules intacto; a única
+        diferença é que ela é protegida de alteração surpresa: mexer na
+        pasta original não muda nada no ar, só entra ao clicar em
+        "Aplicar alterações". Exceção: JSON/SQLite de dados ficam fora
+        por padrão, salvo marcar abaixo.
       </div>
     </div>
   `
@@ -179,6 +183,27 @@ export function createDeploySection({ project, loadDataFileTree }) {
   dbSelect.disabled = true
   dbRow.append(dbLabelWrap, dbSelect)
   card.appendChild(dbRow)
+
+  // Pastas extras: irmã referenciada no código (../siteweb) entra
+  // como irmã da cópia, pra referência resolver igual em produção.
+  const extrasRow = document.createElement('div')
+  extrasRow.className = 'settings-row'
+  const extrasLabelWrap = document.createElement('div')
+  extrasLabelWrap.innerHTML = `
+    <div class="settings-row__label">Pastas extras</div>
+    <div class="settings-row__hint">
+      Pasta irmã que o servidor enxerga fora do projeto (ex.: páginas em
+      ../siteweb). Vai junto a cada aplicar, como irmã da cópia isolada,
+      com o mesmo filtro — sem ela a página dá Cannot GET em produção.
+    </div>
+  `
+  const addExtraBtn = createButton({ label: 'Adicionar pasta extra', variant: 'secondary', icon: icon('folder') })
+  extrasRow.append(extrasLabelWrap, addExtraBtn)
+  card.appendChild(extrasRow)
+  const extrasHost = document.createElement('div')
+  card.appendChild(extrasHost)
+  const suggestionsHost = document.createElement('div')
+  card.appendChild(suggestionsHost)
   wrap.appendChild(card)
 
   const historyCard = document.createElement('div')
@@ -205,10 +230,11 @@ export function createDeploySection({ project, loadDataFileTree }) {
 
   async function refresh() {
     try {
-      const [info, pending, history] = await Promise.all([
+      const [info, pending, history, suggestions] = await Promise.all([
         window.api.deploy.getInfo(project.id),
         window.api.deploy.hasPendingChanges(project.id),
-        window.api.deploy.listHistory(project.id)
+        window.api.deploy.listHistory(project.id),
+        window.api.deploy.suggestExtraFolders(project.id).catch(() => [])
       ])
       if (disposed) return
       // Rodando ou parado muda a frase ("rodando da cópia" x "ao
@@ -235,6 +261,8 @@ export function createDeploySection({ project, loadDataFileTree }) {
         statusEl.textContent = info.productionMode
           ? 'Nada aplicado ainda. Clique em "Aplicar alterações" antes de iniciar o servidor.'
           : 'Nada aplicado ainda. Aplique as alterações para congelar a primeira versão.'
+      } else if (pending.reason === 'extra-folders-changed') {
+        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}, mas as pastas extras mudaram desde o último aplicar. Clique em "Aplicar alterações" pra cópia voltar a ser réplica completa.`
       } else if (pending.reason === 'copy-filter-outdated') {
         statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}, mas essa cópia foi feita com um filtro antigo que podia tirar arquivos das dependências (node_modules) e JSON de configuração (.cm-tunnel.json). Clique em "Aplicar alterações" pra recopiar completa.`
       } else if (pending.pending) {
@@ -254,6 +282,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
         ? (info.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
         : '✓ Tudo aplicado'
 
+      renderExtras(info.extraFolders || [], suggestions || [])
       await refreshDbSelect(info.productionDbSourcePath)
       renderHistory(history)
     } catch (err) {
@@ -261,6 +290,78 @@ export function createDeploySection({ project, loadDataFileTree }) {
       statusEl.textContent = `Não foi possível carregar a produção: ${err?.message || err}`
     }
   }
+
+  function renderExtras(extras, suggestions) {
+    extrasHost.replaceChildren()
+    if (extras.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'settings-row__hint'
+      empty.textContent = 'Nenhuma pasta extra. Se o servidor serve página de pasta irmã, adicione ela aqui.'
+      extrasHost.appendChild(empty)
+    }
+    for (const extra of extras) {
+      const row = document.createElement('div')
+      row.className = 'deploy-history-row'
+      const texts = document.createElement('div')
+      const nameEl = document.createElement('div')
+      nameEl.className = 'settings-row__label'
+      nameEl.textContent = `../${extra.name}`
+      const hint = document.createElement('div')
+      hint.className = 'settings-row__hint'
+      hint.textContent = extra.sourcePath
+      texts.append(nameEl, hint)
+      const btn = createButton({ label: 'Remover', variant: 'secondary' })
+      btn.addEventListener('click', async () => {
+        try {
+          await window.api.deploy.removeExtraFolder(project.id, extra.name)
+          showToast({ title: 'Pasta extra removida', text: `../${extra.name} sai da cópia no próximo aplicar.` })
+        } catch (err) {
+          showToast({ title: 'Não foi possível remover', text: err?.message || 'Tente novamente.', variant: 'warn' })
+        } finally {
+          refresh()
+        }
+      })
+      row.append(texts, btn)
+      extrasHost.appendChild(row)
+    }
+    suggestionsHost.replaceChildren()
+    for (const suggestion of suggestions) {
+      const row = document.createElement('div')
+      row.className = 'deploy-history-row'
+      const texts = document.createElement('div')
+      const nameEl = document.createElement('div')
+      nameEl.className = 'settings-row__label'
+      nameEl.textContent = `O código referencia ../${suggestion.name}`
+      const hint = document.createElement('div')
+      hint.className = 'settings-row__hint'
+      hint.textContent = 'Sem ela na cópia isolada, essa referência quebra em produção.'
+      texts.append(nameEl, hint)
+      const btn = createButton({ label: `Adicionar ../${suggestion.name}`, variant: 'secondary', icon: icon('folder') })
+      btn.addEventListener('click', async () => {
+        try {
+          await window.api.deploy.addExtraFolder(project.id, suggestion.sourcePath)
+          showToast({ title: 'Pasta extra adicionada', text: `../${suggestion.name} entra no próximo aplicar.` })
+        } catch (err) {
+          showToast({ title: 'Não foi possível adicionar', text: err?.message || 'Tente novamente.', variant: 'warn' })
+        } finally {
+          refresh()
+        }
+      })
+      row.append(texts, btn)
+      suggestionsHost.appendChild(row)
+    }
+  }
+
+  addExtraBtn.addEventListener('click', async () => {
+    try {
+      const result = await window.api.deploy.addExtraFolder(project.id)
+      if (!result.canceled) showToast({ title: 'Pasta extra adicionada', text: 'Ela entra no próximo aplicar.' })
+    } catch (err) {
+      showToast({ title: 'Não foi possível adicionar', text: err?.message || 'Tente novamente.', variant: 'warn' })
+    } finally {
+      refresh()
+    }
+  })
 
   async function refreshDbSelect(selectedPath) {
     let paths = []
@@ -317,7 +418,10 @@ export function createDeploySection({ project, loadDataFileTree }) {
       when.textContent = `Versão de ${formatDateTime(entry.deployedAt)}`
       const hint = document.createElement('div')
       hint.className = 'settings-row__hint'
-      hint.textContent = entry.hasProductionDb ? 'Código + banco de produção' : 'Só código'
+      const parts = ['Código']
+      if (entry.hasProductionDb) parts.push('banco de produção')
+      if (entry.extraFolders?.length) parts.push(`pastas extras (${entry.extraFolders.map((e) => `../${e.name}`).join(', ')})`)
+      hint.textContent = parts.join(' + ')
       texts.append(when, hint)
       const btn = createButton({ label: 'Voltar pra esta versão', variant: 'secondary', icon: icon('refreshCw') })
       btn.addEventListener('click', async () => {

@@ -128,6 +128,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         modoIsolado: settings.productionMode,
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
+        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
         rodandoDe: settings.productionMode ? 'cópia isolada' : 'pasta original',
         comandos: statusLine(projectId)
       })
@@ -139,6 +140,8 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         modoIsolado: settings.productionMode,
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
+        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
+        pastasExtrasSugeridas: await deploy.suggestExtraFolders(projectId).catch(() => []),
         pendencias: await deploy.hasPendingChanges(projectId).catch(() => null)
       })
     },
@@ -323,6 +326,8 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return json({
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
+        pastasExtras: (settings.extraFolders || []).map((e) => ({ referencia: `../${e.name}`, origem: e.sourcePath })),
+        pastasExtrasSugeridas: await deploy.suggestExtraFolders(projectId).catch(() => []),
         temAlteracaoPendente: await deploy.hasPendingChanges(projectId).catch(() => null),
         versoesAnteriores: (await deploy.listHistory(projectId)).map((h) => ({ id: h.id, aplicadaEm: h.deployedAt }))
       })
@@ -425,7 +430,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!listar_bancos]] — bancos/JSON da pasta original e da cópia isolada
 - [[!tabelas_banco:{"onde":"isolado","banco":"dados.db"}]]
 - [[!ultimo_erro]] — linhas de erro recentes + estado (pra explicar o que quebrou)
-- [[!pendencias_aplicar]] — tem alteração esperando aplicar? versões anteriores?
+- [[!pendencias_aplicar]] — tem alteração esperando aplicar? pastas extras (../siteweb) e sugestões? versões anteriores?
 - [[!aplicar_alteracoes]] — aplica na cópia isolada; usuário confirma na tela
 - [[!voltar_versao]] — rollback da cópia; usuário confirma na tela
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
