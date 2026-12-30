@@ -2454,3 +2454,7 @@ select.field__input { cursor: pointer; }
 .db-tree__download:hover:not(:disabled) { color: var(--color-accent); }
 .editor-buttons { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
 .editor-buttons__empty { align-self: center; }
+.editor-buttons { position: relative; }
+.editor-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 50; min-width: 240px; padding: 6px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface, #1c1c22); box-shadow: 0 12px 32px rgba(0,0,0,.45); display: flex; flex-direction: column; }
+.editor-menu__item { text-align: left; padding: 9px 10px; border: 0; border-radius: 7px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.editor-menu__item:hover { background: rgba(255,255,255,.08); }

@@ -11,7 +11,6 @@ import { confirmAction } from './confirm-dialog.js'
 import { showToast } from './toast.js'
 import { icon } from '../icons/icons.js'
 import { createRunOriginLine } from './run-origin.js'
-import { createEditorButtons } from './editor-buttons.js'
 
 function formatDateTime(iso) {
   if (!iso) return 'data desconhecida'
@@ -148,12 +147,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
   applyBtn.disabled = true
   const exportBtn = createButton({ label: 'Baixar cópia isolada', variant: 'secondary', icon: icon('download') })
   const openBtn = createButton({ label: 'Abrir cópia isolada', variant: 'secondary', icon: icon('folder') })
-  const editorBtns = createEditorButtons({
-    label: (editorLabel) => `Abrir cópia no ${editorLabel}`,
-    onOpen: (editorId) => window.api.editors.openSnapshot(project.id, editorId)
-  })
-  editorBtns.setDisabled(true)
-  actionsRow.append(applyBtn, exportBtn, openBtn, editorBtns.element)
+  actionsRow.append(applyBtn, exportBtn, openBtn)
   card.appendChild(actionsRow)
 
   const includeJson = checkRow({
@@ -248,7 +242,6 @@ export function createDeploySection({ project, loadDataFileTree }) {
       }
       exportBtn.disabled = busy || !info.hasDeployment
       openBtn.disabled = busy || !info.hasDeployment
-      editorBtns.setDisabled(busy || !info.hasDeployment)
       // Botão só chama pra ação quando há o que aplicar: nunca aplicado
       // ou alteração pendente de verdade. Sem pendência ele vira estado.
       const canApply = !info.hasDeployment || pending.pending
