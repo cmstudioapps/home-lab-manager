@@ -268,9 +268,9 @@ const MIGRATIONS = [
     }
   },
   {
-    // Chat do agente (DeepSeek) por projeto: histórico local, some
-    // junto com o projeto. A chave da API NÃO mora aqui — fica
-    // criptografada via safeStorage na tabela settings.
+    // Chat do Boby por projeto: histórico local, some junto com o
+    // projeto. As chaves da API NÃO moram aqui — ficam criptografadas
+    // via safeStorage na tabela settings, uma por provedor.
     name: '011_agent_chat',
     up(db) {
       db.exec(`

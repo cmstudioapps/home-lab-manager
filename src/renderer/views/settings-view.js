@@ -183,98 +183,174 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged }) {
   // system-wide threshold that the governor evaluates against.
   section.appendChild(createGovernorSettingsSection())
 
-  // Agente DeepSeek: a chave é digitada aqui, vai pro main e nunca
-  // volta — a tela só sabe se tem chave salva ou não.
+  // Boby: provedor + chave/modelo por provedor. A chave é digitada
+  // aqui, vai pro main e nunca volta — a tela só sabe se tem chave
+  // salva em cada provedor ou não.
   const agentCard = document.createElement('div')
   agentCard.className = 'card'
   agentCard.innerHTML = `
     <div class="settings-row">
       <div>
-        <div class="settings-row__label">Agente (DeepSeek)</div>
-        <div class="settings-row__hint">Chat dentro de cada projeto. A chave fica guardada criptografada neste computador e nunca aparece de novo na tela.</div>
+        <div class="settings-row__label">Boby</div>
+        <div class="settings-row__hint">Chat do Boby dentro de cada projeto. A chave de cada provedor fica guardada criptografada neste computador e nunca aparece de novo na tela.</div>
       </div>
       <span class="status-pill" id="agent-key-status">Verificando…</span>
     </div>
     <div class="settings-row">
       <div>
+        <div class="settings-row__label">Provedor</div>
+        <div class="settings-row__hint">Trocar de provedor não apaga a chave nem o modelo dos outros.</div>
+      </div>
+      <select id="agent-provider-select" aria-label="Provedor do Boby">
+        <option value="deepseek">DeepSeek</option>
+        <option value="openai">OpenAI</option>
+        <option value="gemini">Gemini</option>
+      </select>
+    </div>
+    <div class="settings-row">
+      <div>
         <div class="settings-row__label">Chave da API</div>
-        <div class="settings-row__hint">Pega em platform.deepseek.com. Salvar vazio remove a chave.</div>
+        <div class="settings-row__hint" id="agent-key-hint">Salvar vazio remove a chave deste provedor.</div>
       </div>
       <div style="display:flex;gap:var(--space-2)">
-        <input type="password" id="agent-key-input" placeholder="sk-…" autocomplete="off" style="min-width:220px" />
+        <input type="password" id="agent-key-input" placeholder="Cole a chave…" autocomplete="off" style="min-width:220px" />
         <button type="button" class="btn btn--primary" id="agent-key-save">Salvar chave</button>
       </div>
     </div>
     <div class="settings-row">
       <div>
-        <div class="settings-row__label">Som ao receber mensagem</div>
-        <div class="settings-row__hint">Um sonzinho discreto quando o agente manda mensagem.</div>
+        <div class="settings-row__label">Modelo</div>
+        <div class="settings-row__hint" id="agent-model-hint">Pode editar. Salvar vazio volta pro padrão deste provedor.</div>
       </div>
-      <label class="switch"><input type="checkbox" id="agent-sound-input" aria-label="Som do agente" /><span class="switch__slider"></span></label>
+      <div style="display:flex;gap:var(--space-2)">
+        <input type="text" id="agent-model-input" list="agent-model-options" autocomplete="off" spellcheck="false" style="min-width:220px" />
+        <datalist id="agent-model-options"></datalist>
+        <button type="button" class="btn btn--primary" id="agent-model-save">Salvar modelo</button>
+      </div>
     </div>
     <div class="settings-row">
       <div>
-        <div class="settings-row__label">Modelo</div>
-        <div class="settings-row__hint">deepseek-chat é o rápido e barato. deepseek-reasoner pensa mais e custa mais.</div>
+        <div class="settings-row__label">Som ao receber mensagem</div>
+        <div class="settings-row__hint">Um sonzinho discreto quando o Boby manda mensagem.</div>
       </div>
-      <select id="agent-model-select">
-        <option value="deepseek-chat">deepseek-chat</option>
-        <option value="deepseek-reasoner">deepseek-reasoner</option>
-      </select>
+      <label class="switch"><input type="checkbox" id="agent-sound-input" aria-label="Som do Boby" /><span class="switch__slider"></span></label>
     </div>
   `
   section.appendChild(agentCard)
 
   const keyStatus = agentCard.querySelector('#agent-key-status')
+  const providerSelect = agentCard.querySelector('#agent-provider-select')
+  const keyHint = agentCard.querySelector('#agent-key-hint')
   const keyInput = agentCard.querySelector('#agent-key-input')
   const keySave = agentCard.querySelector('#agent-key-save')
-  const modelSelect = agentCard.querySelector('#agent-model-select')
+  const modelHint = agentCard.querySelector('#agent-model-hint')
+  const modelInput = agentCard.querySelector('#agent-model-input')
+  const modelOptions = agentCard.querySelector('#agent-model-options')
+  const modelSave = agentCard.querySelector('#agent-model-save')
   const soundInput = agentCard.querySelector('#agent-sound-input')
+  let agentSettings = null
 
-  function renderAgentSettings(settings) {
-    keyStatus.textContent = settings.hasApiKey ? 'Chave salva' : 'Sem chave'
-    if (![...modelSelect.options].some((o) => o.value === settings.model)) {
-      const opt = document.createElement('option')
-      opt.value = settings.model
-      opt.textContent = settings.model
-      modelSelect.appendChild(opt)
-    }
-    modelSelect.value = settings.model
+  function selectedProvider(settings = agentSettings) {
+    return settings?.providers?.find((provider) => provider.id === settings.provider) || settings?.providers?.[0]
+  }
+
+  function setAgentBusy(busy) {
+    providerSelect.disabled = busy
+    keySave.disabled = busy
+    modelSave.disabled = busy
+  }
+
+  function renderAgentSettings(settings, { preserveModelInput = false } = {}) {
+    agentSettings = settings
+    const provider = selectedProvider(settings)
+    if (!provider) return
+    providerSelect.value = provider.id
+    keyStatus.textContent = provider.hasApiKey ? `Chave da ${provider.label} salva` : `Sem chave da ${provider.label}`
+    keyHint.textContent = `${provider.keyHint} Salvar vazio remove a chave da ${provider.label}.`
+    modelHint.textContent = `Padrão da ${provider.label}: ${provider.defaultModel}. Pode editar; salvar vazio volta pro padrão.`
+    if (!preserveModelInput) modelInput.value = provider.model
+    modelOptions.replaceChildren(...provider.models.map((model) => {
+      const option = document.createElement('option')
+      option.value = model
+      return option
+    }))
     soundInput.checked = settings.soundEnabled !== false
   }
   window.api.agent.getSettings().then(renderAgentSettings).catch(() => {
     keyStatus.textContent = 'Indisponível'
   })
-  keySave.addEventListener('click', async () => {
-    keySave.disabled = true
+  providerSelect.addEventListener('change', async () => {
+    const previous = agentSettings?.provider
+    setAgentBusy(true)
     try {
-      const settings = await window.api.agent.setApiKey(keyInput.value)
+      const settings = await window.api.agent.setProvider(providerSelect.value)
       keyInput.value = ''
       renderAgentSettings(settings)
+      const provider = selectedProvider(settings)
       showToast({
-        title: settings.hasApiKey ? 'Chave salva' : 'Chave removida',
-        text: settings.hasApiKey ? 'O agente já pode conversar nos projetos.' : 'O agente fica desligado até salvar outra chave.',
+        title: 'Provedor atualizado',
+        text: provider.hasApiKey
+          ? `Agora o Boby usa ${provider.label} (${provider.model}).`
+          : `Agora o Boby usa ${provider.label}. Falta salvar a chave dele.`,
+        variant: 'info'
+      })
+    } catch (err) {
+      if (previous) providerSelect.value = previous
+      showToast({ title: 'Não consegui trocar o provedor', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    } finally {
+      setAgentBusy(false)
+    }
+  })
+  keySave.addEventListener('click', async () => {
+    const provider = selectedProvider()
+    if (!provider) return
+    setAgentBusy(true)
+    try {
+      const settings = await window.api.agent.setApiKey(provider.id, keyInput.value)
+      keyInput.value = ''
+      renderAgentSettings(settings, { preserveModelInput: true })
+      const saved = settings.providers.find((item) => item.id === provider.id)
+      showToast({
+        title: saved?.hasApiKey ? 'Chave salva' : 'Chave removida',
+        text: saved?.hasApiKey
+          ? `O Boby já pode conversar usando ${provider.label}.`
+          : `Chave da ${provider.label} removida. As dos outros provedores continuam salvas.`,
         variant: 'info'
       })
     } catch (err) {
       showToast({ title: 'Não consegui salvar a chave', text: err?.message || 'Tenta de novo.', variant: 'warn' })
     } finally {
-      keySave.disabled = false
+      setAgentBusy(false)
     }
+  })
+  async function saveModel() {
+    const provider = selectedProvider()
+    if (!provider) return
+    setAgentBusy(true)
+    try {
+      const settings = await window.api.agent.setModel(provider.id, modelInput.value)
+      renderAgentSettings(settings)
+      const saved = settings.providers.find((item) => item.id === provider.id)
+      showToast({
+        title: 'Modelo atualizado',
+        text: `Agora o Boby usa ${saved?.model || modelInput.value} na ${provider.label}.`,
+        variant: 'info'
+      })
+    } catch (err) {
+      showToast({ title: 'Não consegui trocar o modelo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    } finally {
+      setAgentBusy(false)
+    }
+  }
+  modelSave.addEventListener('click', saveModel)
+  modelInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') saveModel()
   })
   soundInput.addEventListener('change', async () => {
     try {
-      renderAgentSettings(await window.api.agent.setSound(soundInput.checked))
+      renderAgentSettings(await window.api.agent.setSound(soundInput.checked), { preserveModelInput: true })
     } catch {
       soundInput.checked = !soundInput.checked
-    }
-  })
-  modelSelect.addEventListener('change', async () => {
-    try {
-      renderAgentSettings(await window.api.agent.setModel(modelSelect.value))
-      showToast({ title: 'Modelo atualizado', text: `Agora o agente usa ${modelSelect.value}.`, variant: 'info' })
-    } catch (err) {
-      showToast({ title: 'Não consegui trocar o modelo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
     }
   })
 

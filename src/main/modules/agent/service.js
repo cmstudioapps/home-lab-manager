@@ -8,12 +8,12 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../../core/db.js'
 import { getProject } from '../projects/service.js'
-import { getApiKey, getModel, isAutonomous, setAutonomousSetting } from './settings.js'
+import { getActiveConfig, isAutonomous, setAutonomousSetting } from './settings.js'
 import { listCommands } from '../projects/commands-service.js'
 import * as processManager from '../processes/manager.js'
 import * as deploy from '../deploy/service.js'
 import * as projmonSampler from '../projmon/sampler.js'
-import { chatDeepSeek } from './deepseek.js'
+import { chatCompletion } from './llm-client.js'
 import { runAgentLoop, stripMarkers } from './harness.js'
 import { buildTools, TOOL_DOCS } from './tools.js'
 
@@ -74,7 +74,7 @@ export function cancel(projectId) {
 
 function systemPrompt(project) {
   return [
-    `Você é o agente do Home Lab Manager dentro do projeto "${project.name}" (pasta: ${project.directory}).`,
+    `Você é o Boby, o agente do Home Lab Manager, dentro do projeto "${project.name}" (pasta: ${project.directory}).`,
     'Responda em português, direto, sem rodeio. Você ajuda a operar este servidor: iniciar/parar, modo isolado, recursos, logs, ler arquivos e consultar bancos.',
     '',
     'REGRAS DURAS:',
@@ -100,11 +100,11 @@ export async function sendMessage(projectId, text, emit, sender = null) {
   const message = String(text ?? '').trim()
   if (!message) throw new Error('Mensagem vazia.')
   if (message.length > 8000) throw new Error('Mensagem longa demais.')
-  if (runningByProject.has(projectId)) throw new Error('O agente já está respondendo neste projeto. Espera ou cancela.')
+  if (runningByProject.has(projectId)) throw new Error('O Boby já está respondendo neste projeto. Espera ou cancela.')
 
-  const apiKey = getApiKey()
-  if (!apiKey) {
-    throw new Error('Falta a chave da DeepSeek. Coloca em Ajustes > Agente (DeepSeek) e tenta de novo.')
+  const config = getActiveConfig()
+  if (!config.apiKey) {
+    throw new Error(`Falta a chave da ${config.provider.label}. Coloca em Ajustes > Boby e tenta de novo.`)
   }
 
   const controller = new AbortController()
@@ -138,7 +138,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
       messages,
       tools: buildTools(projectId, { requestConfirm, ...downloadCtx(projectId, sender) }),
       chat: (msgs, onDelta) =>
-        chatDeepSeek({ apiKey, model: getModel(), messages: msgs, onDelta, signal: controller.signal }),
+        chatCompletion({ provider: config.provider, apiKey: config.apiKey, model: config.model, messages: msgs, onDelta, signal: controller.signal }),
       onEvent: emit
     })
 
@@ -146,7 +146,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
     saveMessage(projectId, 'assistant', clean)
     emit({ type: 'done', text: clean })
     // Compactação em segundo plano: não trava a resposta nem a UI.
-    maybeCompact(projectId, apiKey, emit).catch(() => {})
+    maybeCompact(projectId, config, emit).catch(() => {})
     return { text: clean }
   } catch (err) {
     if (err?.name === 'AbortError') {
@@ -247,19 +247,19 @@ async function autonomousTick(projectId) {
   watcher.lastSnapshot = snapshot
   if (changes.length === 0) return
   if (Date.now() - watcher.lastModelCallAt < AUTONOMOUS_COOLDOWN_MS) return
-  const apiKey = getApiKey()
-  if (!apiKey || runningByProject.has(projectId)) return
+  const config = getActiveConfig()
+  if (!config.apiKey || runningByProject.has(projectId)) return
   watcher.lastModelCallAt = Date.now()
 
   const project = getProject(projectId)
   try {
     const { text } = await runAgentLoop({
       messages: [
-        { role: 'system', content: systemPrompt(project) + '\n\nMODO AUTÔNOMO: você só observa e avisa. Ferramentas de ação estão bloqueadas. Avise em 1-3 frases o que mudou e se precisa de atenção. Não peça pra executar nada.' },
+        { role: 'system', content: systemPrompt(project) + '\n\nMODO AUTÔNOMO DO BOBY: você só observa e avisa. Ferramentas de ação estão bloqueadas. Avise em 1-3 frases o que mudou e se precisa de atenção. Não peça pra executar nada.' },
         { role: 'user', content: `Observação automática — mudou isto:\n- ${changes.join('\n- ')}\n\nEstado atual: ${JSON.stringify(snapshot)}` }
       ],
       tools: buildTools(projectId, { requestConfirm: async () => false, ...downloadCtx(projectId, null) }, { readOnly: true }),
-      chat: (msgs) => chatDeepSeek({ apiKey, model: getModel(), messages: msgs })
+      chat: (msgs) => chatCompletion({ provider: config.provider, apiKey: config.apiKey, model: config.model, messages: msgs })
     })
     const clean = stripMarkers(text)
     if (clean) {
@@ -312,7 +312,7 @@ const COMPACT_AFTER_MESSAGES = 40
 const COMPACT_KEEP_RECENT = 12
 const compacting = new Set()
 
-async function maybeCompact(projectId, apiKey, emit) {
+async function maybeCompact(projectId, config, emit) {
   if (compacting.has(projectId)) return
   const rows = getDb()
     .prepare('SELECT id, role, content FROM agent_messages WHERE project_id = ? ORDER BY id ASC')
@@ -322,10 +322,11 @@ async function maybeCompact(projectId, apiKey, emit) {
   try {
     const old = rows.slice(0, -COMPACT_KEEP_RECENT)
     const previous = getSummary(projectId)?.text
-    const transcript = old.map((m) => `${m.role === 'user' ? 'Usuário' : 'Agente'}: ${m.content}`).join('\n')
-    const summary = await chatDeepSeek({
-      apiKey,
-      model: getModel(),
+    const transcript = old.map((m) => `${m.role === 'user' ? 'Usuário' : 'Boby'}: ${m.content}`).join('\n')
+    const summary = await chatCompletion({
+      provider: config.provider,
+      apiKey: config.apiKey,
+      model: config.model,
       messages: [
         { role: 'system', content: 'Resuma a conversa abaixo de forma compacta, em português, preservando: decisões, estado do servidor/projeto, problemas encontrados, o que foi feito e o que ficou pendente. Sem inventar nada. Máximo de ~300 palavras.' },
         { role: 'user', content: `${previous ? `Resumo anterior:\n${previous}\n\n` : ''}Conversa:\n${transcript}` }

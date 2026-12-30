@@ -139,21 +139,56 @@ export function renderProjectDetailView({ project, onBack }) {
   const section = document.createElement('section')
   section.className = 'project-detail'
 
-  // Chat do agente à esquerda, projeto à direita. Recolhível; a
-  // preferência fica lembrada. O conteúdo do projeto vai pra coluna
-  // principal sem mudar nada do que já existia.
+  // Boby à direita, dividindo a tela com o projeto: painel lateral em
+  // altura total, conteúdo do projeto encolhe pra caber. Fechar
+  // devolve a largura toda; o botão Boby reabre. Largura arrastável
+  // pela divisória e lembrada.
   const layout = document.createElement('div')
   layout.className = 'project-layout'
   const mainColumn = document.createElement('div')
   mainColumn.className = 'project-layout__main'
+  const resizeHandle = document.createElement('div')
+  resizeHandle.className = 'agent-panel-resize'
+  resizeHandle.title = 'Arrastar pra mudar a largura do Boby'
+  resizeHandle.hidden = true
   let agentPanel = null
-  const agentToggleBtn = createButton({ label: 'Agente', variant: 'secondary' })
+  let panelWidth = Number(localStorage.getItem('homelab:bobyPanelWidth')) || 360
+  function applyPanelWidth(width, { save = false } = {}) {
+    const layoutWidth = layout.clientWidth || window.innerWidth
+    const maxWidth = Math.max(280, Math.min(560, layoutWidth - 320))
+    panelWidth = Math.round(Math.min(Math.max(280, width), maxWidth))
+    layout.style.setProperty('--boby-panel-width', `${panelWidth}px`)
+    if (save) localStorage.setItem('homelab:bobyPanelWidth', String(panelWidth))
+  }
+  applyPanelWidth(panelWidth)
+  resizeHandle.addEventListener('pointerdown', (event) => {
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = panelWidth
+    resizeHandle.setPointerCapture(event.pointerId)
+    document.body.classList.add('is-resizing-boby')
+    const onMove = (moveEvent) => applyPanelWidth(startWidth + (startX - moveEvent.clientX))
+    const onUp = () => {
+      resizeHandle.removeEventListener('pointermove', onMove)
+      resizeHandle.removeEventListener('pointerup', onUp)
+      resizeHandle.removeEventListener('pointercancel', onUp)
+      document.body.classList.remove('is-resizing-boby')
+      applyPanelWidth(panelWidth, { save: true })
+    }
+    resizeHandle.addEventListener('pointermove', onMove)
+    resizeHandle.addEventListener('pointerup', onUp)
+    resizeHandle.addEventListener('pointercancel', onUp)
+  })
+  resizeHandle.addEventListener('dblclick', () => applyPanelWidth(360, { save: true }))
+  const agentToggleBtn = createButton({ label: 'Boby', variant: 'secondary' })
   function setAgentOpen(open) {
     localStorage.setItem('homelab:agentPanelOpen', open ? '1' : '0')
     agentToggleBtn.style.display = open ? 'none' : ''
+    resizeHandle.hidden = !open
     if (open && !agentPanel) {
       agentPanel = createAgentPanel({ project, onCollapse: () => setAgentOpen(false) })
-      layout.prepend(agentPanel.element)
+      layout.appendChild(agentPanel.element)
+      applyPanelWidth(panelWidth)
     } else if (!open && agentPanel) {
       agentPanel.dispose()
       agentPanel.element.remove()
@@ -161,7 +196,7 @@ export function renderProjectDetailView({ project, onBack }) {
     }
   }
   agentToggleBtn.addEventListener('click', () => setAgentOpen(true))
-  layout.appendChild(mainColumn)
+  layout.append(mainColumn, resizeHandle)
   section.appendChild(layout)
 
   const backBtn = document.createElement('button')

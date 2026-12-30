@@ -23,7 +23,7 @@ export function blockedCommandReason(command) {
   if (command.length > 2000) return 'Comando longo demais.'
   for (const pattern of WRITE_COMMAND_PATTERNS) {
     if (pattern.test(command)) {
-      return 'Comando bloqueado: o agente não pode alterar arquivos nem encerrar processos do sistema. Use as ferramentas de iniciar/parar servidor.'
+      return 'Comando bloqueado: o Boby não pode alterar arquivos nem encerrar processos do sistema. Use as ferramentas de iniciar/parar servidor.'
     }
   }
   return null
@@ -41,7 +41,7 @@ export function blockedSqlReason(sql) {
     return 'Só leitura: a consulta precisa começar com SELECT (ou WITH ... SELECT).'
   }
   if (FORBIDDEN_SQL.test(trimmed)) {
-    return 'Consulta bloqueada: contém comando de escrita. O agente só lê o banco.'
+    return 'Consulta bloqueada: contém comando de escrita. O Boby só lê o banco.'
   }
   return null
 }
@@ -61,7 +61,7 @@ export function resolveInside(root, relative) {
   const resolved = path.resolve(root, rel)
   const inside = path.relative(path.resolve(root), resolved)
   if (inside.startsWith('..') || path.isAbsolute(inside)) {
-    throw new Error('Caminho fora da pasta do projeto — o agente só enxerga este projeto.')
+    throw new Error('Caminho fora da pasta do projeto — o Boby só enxerga este projeto.')
   }
   return resolved
 }

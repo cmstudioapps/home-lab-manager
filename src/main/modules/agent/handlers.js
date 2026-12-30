@@ -1,11 +1,12 @@
-import { getPublicSettings, setApiKey, setModel, setSoundEnabled } from './settings.js'
+import { getPublicSettings, setApiKey, setModel, setProvider, setSoundEnabled } from './settings.js'
 import { listHistory, clearHistory, sendMessage, resolveConfirm, cancel, setAutonomous, getAutonomous } from './service.js'
 
 export function buildAgentHandlers() {
   return {
     'agent:getSettings': () => getPublicSettings(),
-    'agent:setApiKey': (_event, apiKey) => setApiKey(apiKey),
-    'agent:setModel': (_event, model) => setModel(model),
+    'agent:setProvider': (_event, provider) => setProvider(provider),
+    'agent:setApiKey': (_event, provider, apiKey) => setApiKey(provider, apiKey),
+    'agent:setModel': (_event, provider, model) => setModel(provider, model),
     'agent:setSound': (_event, enabled) => setSoundEnabled(enabled),
     'agent:getAutonomous': (_event, projectId) => getAutonomous(projectId),
     'agent:setAutonomous': (_event, projectId, enabled) => setAutonomous(projectId, enabled),

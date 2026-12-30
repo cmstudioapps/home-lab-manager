@@ -160,13 +160,23 @@ function buildContent() {
   const content = document.createElement('main')
   content.className = 'content'
 
-  // The terminal view manages its own full-bleed, resizable layout
-  // (xterm + fit addon need a real pixel-sized container, not the
-  // centered/max-width prose column every other view uses) so it skips
-  // the shared `.content__inner` wrapper and scroll region entirely.
+  // Terminal e detalhe do projeto gerenciam o próprio layout em tela
+  // cheia: terminal precisa de pixel real pro xterm; o projeto divide
+  // a largura com o painel do Boby à direita, em altura total. Os
+  // dois pulam a coluna centralizada `.content__inner`.
   if (state.route === 'terminal') {
     content.classList.add('content--flush')
     content.appendChild(renderTerminalView({ theme: state.theme }))
+    return content
+  }
+  if (state.route === 'projects' && state.selectedProject) {
+    content.classList.add('content--flush')
+    content.appendChild(
+      renderProjectDetailView({
+        project: state.selectedProject,
+        onBack: backToProjectsGallery
+      })
+    )
     return content
   }
 
@@ -184,12 +194,7 @@ function buildContent() {
     inner.appendChild(element)
   } else if (state.route === 'projects') {
     if (state.selectedProject) {
-      inner.appendChild(
-        renderProjectDetailView({
-          project: state.selectedProject,
-          onBack: backToProjectsGallery
-        })
-      )
+      // Tratado acima, em layout flush com o Boby à direita.
     } else {
       inner.appendChild(
         renderProjectsView({

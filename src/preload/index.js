@@ -292,11 +292,13 @@ const api = {
     openSnapshot: (projectId) => invoke('deploy:openSnapshot', projectId)
   },
   agent: {
-    // Chat do agente por projeto (DeepSeek). A chave NUNCA volta pro
-    // renderer: getSettings só diz se tem chave e qual o modelo.
+    // Chat do Boby por projeto (DeepSeek/OpenAI/Gemini). As chaves
+    // NUNCA voltam pro renderer: getSettings só diz provedor, se tem
+    // chave salva em cada um e qual o modelo de cada um.
     getSettings: () => invoke('agent:getSettings'),
-    setApiKey: (apiKey) => invoke('agent:setApiKey', apiKey),
-    setModel: (model) => invoke('agent:setModel', model),
+    setProvider: (provider) => invoke('agent:setProvider', provider),
+    setApiKey: (provider, apiKey) => invoke('agent:setApiKey', provider, apiKey),
+    setModel: (provider, model) => invoke('agent:setModel', provider, model),
     setSound: (enabled) => invoke('agent:setSound', enabled),
     getAutonomous: (projectId) => invoke('agent:getAutonomous', projectId),
     setAutonomous: (projectId, enabled) => invoke('agent:setAutonomous', projectId, enabled),

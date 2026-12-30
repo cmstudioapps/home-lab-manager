@@ -1,5 +1,5 @@
 // Painel de chat do agente, à esquerda dentro do projeto.
-// Conversa com a DeepSeek via main (a chave nunca chega aqui),
+// Conversa com o Boby via main (a chave nunca chega aqui),
 // mostra streaming, "usando ferramenta X" e o cartão de confirmação
 // antes de qualquer comando arbitrário rodar.
 
@@ -18,16 +18,16 @@ export function createAgentPanel({ project, onCollapse }) {
   root.innerHTML = `
     <div class="agent-panel__header">
       <div>
-        <div class="agent-panel__title">Agente</div>
-        <div class="agent-panel__subtitle">DeepSeek · só lê arquivos e banco</div>
+        <div class="agent-panel__title">Boby</div>
+        <div class="agent-panel__subtitle">só lê arquivos e banco</div>
       </div>
       <div class="agent-panel__header-actions">
-        <button type="button" class="agent-panel__icon-btn" data-action="sound" title="Som ao receber mensagem">Som</button>
+        <button type="button" class="agent-panel__icon-btn" data-action="sound" title="Som ao receber mensagem do Boby">Som</button>
         <button type="button" class="agent-panel__icon-btn" data-action="clear" title="Limpar conversa">Limpar</button>
-        <button type="button" class="agent-panel__icon-btn" data-action="collapse" title="Recolher painel">‹</button>
+        <button type="button" class="agent-panel__icon-btn" data-action="collapse" title="Fechar o Boby">×</button>
       </div>
     </div>
-    <label class="agent-panel__autonomous" title="Ligado, o agente observa o projeto e avisa aqui quando algo muda. Ele não executa nada nesse modo.">
+    <label class="agent-panel__autonomous" title="Ligado, o Boby observa o projeto e avisa aqui quando algo muda. Ele não executa nada nesse modo.">
       <input type="checkbox" data-action="autonomous" />
       <span>Modo autônomo — só observa e avisa, não executa nada</span>
     </label>
@@ -105,7 +105,7 @@ export function createAgentPanel({ project, onCollapse }) {
     card.className = 'agent-confirm'
     const title = document.createElement('div')
     title.className = 'agent-confirm__title'
-    title.textContent = 'O agente quer rodar este comando:'
+    title.textContent = 'O Boby quer rodar este comando:'
     const code = document.createElement('code')
     code.className = 'agent-confirm__code'
     code.textContent = comando
@@ -215,8 +215,8 @@ export function createAgentPanel({ project, onCollapse }) {
     try {
       await window.api.agent.setAutonomous(project.id, enabled)
       addMessage('assistant', enabled
-        ? 'Modo autônomo ligado: fico observando estado, logs, RAM/CPU e pendências, e aviso aqui quando algo mudar. Não executo nada nesse modo.'
-        : 'Modo autônomo desligado.')
+        ? 'Modo autônomo do Boby ligado: fico observando estado, logs, RAM/CPU e pendências, e aviso aqui quando algo mudar. Não executo nada nesse modo.'
+        : 'Modo autônomo do Boby desligado.')
     } catch (err) {
       event.currentTarget.checked = !enabled
       showToast({ title: 'Não consegui mudar o modo autônomo', text: err?.message || 'Tenta de novo.', variant: 'warn' })
@@ -242,15 +242,17 @@ export function createAgentPanel({ project, onCollapse }) {
         window.api.agent.getAutonomous(project.id).catch(() => ({ autonomous: false }))
       ])
       soundEnabled = settings.soundEnabled !== false
+      root.querySelector('.agent-panel__subtitle').textContent =
+        `${settings.providerLabel} · ${settings.model} · só lê arquivos e banco`
       root.querySelector('[data-action="sound"]').textContent = soundEnabled ? 'Som: ligado' : 'Som: desligado'
       root.querySelector('[data-action="autonomous"]').checked = autonomous.autonomous
       if (!settings.hasApiKey) {
-        addMessage('error', 'Falta a chave da DeepSeek. Coloca em Ajustes > Agente (DeepSeek) pra conversar comigo.')
+        addMessage('error', `Falta a chave da ${settings.providerLabel}. Coloca em Ajustes > Boby pra conversar comigo.`)
       }
       if (history.summary) addCompactedNote()
       for (const msg of history.messages) addMessage(msg.role, msg.content)
       if (settings.hasApiKey && history.messages.length === 0 && !history.summary) {
-        addMessage('assistant', `Oi. Eu cuido do servidor do ${project.name}: inicio, paro, vejo modo isolado, RAM/CPU/rede, leio arquivos e consulto o banco (só leitura). O que precisa?`)
+        addMessage('assistant', `Oi, eu sou o Boby. Eu cuido do servidor do ${project.name}: inicio, paro, vejo modo isolado, RAM/CPU/rede, leio arquivos e consulto o banco (só leitura). O que precisa?`)
       }
     } catch (err) {
       addMessage('error', err?.message || 'Não consegui carregar a conversa.')
