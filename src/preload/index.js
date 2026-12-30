@@ -291,6 +291,11 @@ const api = {
     exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName),
     openSnapshot: (projectId) => invoke('deploy:openSnapshot', projectId)
   },
+  editors: {
+    list: () => invoke('editors:list'),
+    openProject: (projectId, editorId) => invoke('editors:openProject', projectId, editorId),
+    openSnapshot: (projectId, editorId) => invoke('editors:openSnapshot', projectId, editorId)
+  },
   monitors: {
     list: () => ipcRenderer.invoke("monitors:list"),
     create: (input) => ipcRenderer.invoke("monitors:create", input),

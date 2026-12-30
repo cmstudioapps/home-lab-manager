@@ -39,6 +39,7 @@ import { createDbTree } from '../components/db-tree.js'
 import { createCommandsHero, destroyCommandsRegistry } from '../components/commands-section.js'
 import { createActionsSection } from '../components/actions-section.js'
 import { createDeploySection } from '../components/deploy-section.js'
+import { createEditorButtons } from '../components/editor-buttons.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
@@ -172,6 +173,12 @@ export function renderProjectDetailView({ project, onBack }) {
     }
   })
   headerActions.appendChild(openFolderBtn)
+  const editorBtns = createEditorButtons({
+    label: (editorLabel) => `Abrir no ${editorLabel}`,
+    onOpen: (editorId) => window.api.editors.openProject(project.id, editorId),
+    showEmptyHint: false
+  })
+  headerActions.appendChild(editorBtns.element)
   header.appendChild(headerActions)
 
   section.appendChild(header)

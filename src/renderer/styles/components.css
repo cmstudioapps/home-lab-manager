@@ -2452,3 +2452,5 @@ select.field__input { cursor: pointer; }
 .db-tree__download { width: 32px; height: 32px; flex-shrink: 0; color: var(--color-text-secondary); }
 .db-tree__download svg { width: 16px; height: 16px; }
 .db-tree__download:hover:not(:disabled) { color: var(--color-accent); }
+.editor-buttons { display: inline-flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.editor-buttons__empty { align-self: center; }
