@@ -8,16 +8,27 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 
 const CANDIDATES = [
-  { id: 'zed', label: 'Zed', commands: ['zed'] },
-  { id: 'code', label: 'VS Code', commands: ['code'] },
-  { id: 'codium', label: 'VSCodium', commands: ['codium'] }
+  // zeditor: nome do binário do Zed em algumas distros (conflito com
+  // outro pacote "zed"). org.zed.Zed/com.visualstudio.code: wrappers
+  // que o Flatpak expõe em exports/bin.
+  { id: 'zed', label: 'Zed', commands: ['zed', 'zeditor', 'org.zed.Zed'] },
+  { id: 'code', label: 'VS Code', commands: ['code', 'com.visualstudio.code'] },
+  { id: 'codium', label: 'VSCodium', commands: ['codium', 'com.vscodium.codium'] }
 ]
 
 function searchDirs() {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
   // App lançado pelo menu pode vir com PATH enxuto; ~/.local/bin é onde
   // Zed/VS Code costumam cair em instalação manual.
-  dirs.push(path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin')
+  dirs.push(
+    path.join(os.homedir(), '.local', 'bin'),
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    '/snap/bin',
+    '/var/lib/flatpak/exports/bin',
+    path.join(os.homedir(), '.local', 'share', 'flatpak', 'exports', 'bin')
+  )
   return [...new Set(dirs)]
 }
 

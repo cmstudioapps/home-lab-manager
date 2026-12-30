@@ -44,10 +44,23 @@ export function createEditorButton({ project }) {
   function renderLabel() {
     const span = mainBtn.querySelector('span:last-child')
     if (!span) return
-    const editorLabel = editors.length === 1 ? editors[0].label : 'editor'
-    span.textContent = running
-      ? `Abrir ${folderLabel(isolated)} no ${editorLabel}`
-      : `Abrir no ${editorLabel}`
+    if (!editors.length) {
+      span.textContent = 'Abrir no editor (nenhum encontrado)'
+      mainBtn.title = 'Instale o Zed ou o VS Code para abrir a pasta daqui.'
+      return
+    }
+    mainBtn.title = ''
+    // Nomeia os editores detectados: "Zed", "Zed/VS Code" — nunca o
+    // genérico "editor" quando dá pra dizer qual é.
+    const editorLabel = editors.map((e) => e.label).join('/')
+    if (running) {
+      span.textContent = `Abrir ${folderLabel(isolated)} no ${editorLabel}`
+    } else if (hasDeployment) {
+      // Parado com cópia: clique pergunta qual pasta (… indica diálogo).
+      span.textContent = `Abrir pasta no ${editorLabel}…`
+    } else {
+      span.textContent = `Abrir pasta original no ${editorLabel}`
+    }
   }
 
   async function refresh() {
@@ -133,6 +146,16 @@ export function createEditorButton({ project }) {
 
   mainBtn.addEventListener('click', async () => {
     if (menu) { closeMenu(); return }
+    if (!editors.length) {
+      // Tenta detectar de novo (editor pode ter sido instalado agora).
+      editorsPromise = null
+      editors = await loadEditors()
+      renderLabel()
+      if (!editors.length) {
+        showToast({ title: 'Nenhum editor encontrado', text: 'Instale o Zed ou o VS Code e clique de novo.', variant: 'warn' })
+        return
+      }
+    }
     await refresh()
     if (running) pickEditor(isolated)
     else if (hasDeployment) askFolder()
@@ -141,8 +164,10 @@ export function createEditorButton({ project }) {
 
   loadEditors().then(async (list) => {
     editors = list
-    if (!editors.length || disposed) return
+    if (disposed) return
     await refresh()
+    // Sem editor o botão aparece mesmo assim, explicando — sumir
+    // deixava a pessoa sem saber que a função existe.
     mainBtn.style.display = ''
     renderLabel()
   })
