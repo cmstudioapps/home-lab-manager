@@ -10,6 +10,7 @@ import { createButton } from './button.js'
 import { confirmAction } from './confirm-dialog.js'
 import { showToast } from './toast.js'
 import { icon } from '../icons/icons.js'
+import { createRunOriginLine } from './run-origin.js'
 
 function formatDateTime(iso) {
   if (!iso) return 'data desconhecida'
@@ -113,6 +114,9 @@ export function createDeploySection({ project, loadDataFileTree }) {
   `
   card.appendChild(titleRow)
 
+  const originHost = document.createElement('div')
+  card.appendChild(originHost)
+
   const statusEl = document.createElement('div')
   statusEl.className = 'deploy-status'
   statusEl.textContent = 'Carregando…'
@@ -123,6 +127,8 @@ export function createDeploySection({ project, loadDataFileTree }) {
     hint: 'Ligado: os comandos rodam da cópia congelada. Desligado: rodam direto da pasta original.',
     onChange: async (enabled) => {
       const info = await window.api.deploy.setProductionMode(project.id, enabled)
+      project.productionMode = info.productionMode
+      project.lastDeployedAt = info.lastDeployedAt
       showToast({
         title: enabled ? 'Modo produção ligado' : 'Modo produção desligado',
         text: enabled
@@ -204,6 +210,19 @@ export function createDeploySection({ project, loadDataFileTree }) {
         window.api.deploy.listHistory(project.id)
       ])
       if (disposed) return
+      // Rodando ou parado muda a frase ("rodando da cópia" x "ao
+      // iniciar, roda da cópia") — busca o estado real dos comandos.
+      let running = false
+      try {
+        const [cmds, statuses] = await Promise.all([
+          window.api.commands.list(project.id),
+          window.api.processes.listStatuses()
+        ])
+        const ids = new Set(cmds.map((c) => c.id))
+        running = statuses.some((s) => ids.has(s.commandId) && (s.status === 'running' || s.status === 'starting'))
+      } catch { /* sem estado: frase de parado */ }
+      if (disposed) return
+      originHost.replaceChildren(createRunOriginLine(info, running))
       production.input.checked = info.productionMode
       production.input.disabled = false
       includeJson.input.checked = info.deployIncludeJson

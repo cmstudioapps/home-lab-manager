@@ -28,6 +28,10 @@ function rowToProject(row) {
     tech: row.tech,
     port: row.port,
     status: row.status,
+    // De onde o servidor roda (pasta original x cópia isolada): o
+    // renderer mostra isso no card/Visão geral sem IPC extra.
+    productionMode: Boolean(row.production_mode),
+    lastDeployedAt: row.last_deployed_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }

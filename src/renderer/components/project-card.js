@@ -20,6 +20,7 @@
 // roundtrips.
 
 import { icon } from '../icons/icons.js'
+import { createRunOriginLine } from './run-origin.js'
 
 const STATUS_LABEL = {
   stopped: 'Parado',
@@ -163,6 +164,8 @@ export function createProjectCard({
   frase.innerHTML = `<span class="project-card__dot"></span><span></span>`
   frase.querySelector('span:last-child').textContent = fraseDeEstado(commands, processInfoByCommand)
   el.appendChild(frase)
+  // De onde roda: pasta original ou cópia isolada, sem precisar abrir.
+  el.appendChild(createRunOriginLine(project, status === 'running'))
 
   // ---- Inline run controls -------------------------------------------
   const enabledCommands = commands.filter((c) => c.enabled)

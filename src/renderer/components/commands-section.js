@@ -29,6 +29,7 @@ import { createButton } from '../components/button.js'
 import { createLogViewer } from './log-viewer.js'
 import { showToast } from './toast.js'
 import { confirmAction } from './confirm-dialog.js'
+import { createRunOriginLine } from './run-origin.js'
 
 const PROCESS_STATUS_LABEL = {
   stopped: 'Parado',
@@ -583,6 +584,11 @@ export function createCommandsHero({ project }) {
   titleRow.appendChild(heroActions)
   card.appendChild(titleRow)
 
+  // De onde o servidor roda (original x cópia isolada), sempre visível
+  // e atualizado junto com o estado dos comandos no render().
+  const originHost = document.createElement('div')
+  card.appendChild(originHost)
+
   const listHost = document.createElement('div')
   listHost.className = 'commands-hero__list'
   card.appendChild(listHost)
@@ -641,6 +647,11 @@ export function createCommandsHero({ project }) {
   })
 
   function render() {
+    const running = registry.commands.some((cmd) => {
+      const s = registry.getStatus(cmd.id).status
+      return s === 'running' || s === 'starting'
+    })
+    originHost.replaceChildren(createRunOriginLine(project, running))
     listHost.replaceChildren()
     if (registry.commands.length === 0) {
       const empty = document.createElement('div')
