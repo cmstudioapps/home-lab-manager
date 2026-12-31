@@ -181,14 +181,16 @@ export function run(actionId) {
   entry.status = 'running'
   emit({ type: 'status', actionId, status: 'running', pid: child.pid, startedAt: entry.startedAt })
 
-  child.stdout?.on('data', (chunk) => {
-    const text = chunk.toString('utf-8')
+  // Mantém caractere UTF-8 multibyte íntegro quando vem dividido entre chunks.
+  child.stdout?.setEncoding('utf-8')
+  child.stderr?.setEncoding('utf-8')
+
+  child.stdout?.on('data', (text) => {
     pushOutput(entry, 'stdout', text)
     emit({ type: 'output', actionId, stream: 'stdout', chunk: text })
   })
 
-  child.stderr?.on('data', (chunk) => {
-    const text = chunk.toString('utf-8')
+  child.stderr?.on('data', (text) => {
     pushOutput(entry, 'stderr', text)
     emit({ type: 'output', actionId, stream: 'stderr', chunk: text })
   })
