@@ -152,13 +152,42 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
     try {
       projects = await window.api.projects.list()
     } catch (err) {
+      // Erro de leitura NÃO é "nenhum projeto": mostrar vazio aqui
+      // faria a pessoa achar que perdeu os projetos cadastrados.
       console.error('projects:list failed', err)
+      hasLoadedOnce = true
+      toolbar.style.display = 'none'
+      const title = section.querySelector('#home-summary')
+      const sub = section.querySelector('#home-summary-sub')
+      if (title) title.textContent = 'Não consegui carregar seus projetos'
+      if (sub) sub.textContent = 'Isso é um erro de leitura, não quer dizer que eles sumiram.'
+      gridHost.replaceChildren()
+      const card = document.createElement('div')
+      card.className = 'card'
+      card.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state__icon">${icon('projects')}</div>
+          <div class="empty-state__title">Erro ao carregar os projetos</div>
+          <div class="empty-state__text"></div>
+        </div>
+      `
+      card.querySelector('.empty-state__text').textContent =
+        err?.message || 'Algo falhou ao ler a lista de projetos.'
+      const retryBtn = createButton({ label: 'Tentar de novo', variant: 'primary' })
+      retryBtn.addEventListener('click', () => { hasLoadedOnce = false; refresh() })
+      card.querySelector('.empty-state').appendChild(retryBtn)
+      gridHost.appendChild(card)
+      return
     }
     lastProjects = projects
     hasLoadedOnce = true
 
     if (projects.length === 0) {
       toolbar.style.display = 'none'
+      const title = section.querySelector('#home-summary')
+      const sub = section.querySelector('#home-summary-sub')
+      if (title) title.textContent = 'Nenhum projeto ainda'
+      if (sub) sub.textContent = 'Adicione a pasta de um servidor pra começar.'
       gridHost.replaceChildren()
       const card = document.createElement('div')
       card.className = 'card'

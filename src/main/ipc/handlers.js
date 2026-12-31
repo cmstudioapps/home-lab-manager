@@ -23,7 +23,9 @@ export function applyThemeToNativeTheme(mode) {
  */
 export function buildHandlers() {
   return {
-    'app:ping': () => ({ pong: true, time: Date.now() }),
+    // Versão real do app (package.json empacotado): a sidebar mostra
+    // esta, nunca um número fixo no renderer.
+    'app:ping': () => ({ pong: true, time: Date.now(), version: app.getVersion() }),
 
     'theme:get': async () => {
       const mode = await getThemePreference()

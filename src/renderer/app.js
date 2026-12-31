@@ -132,7 +132,7 @@ function buildSidebar() {
     <button type="button" class="running-pill face-lock-btn" title="Bloquear o Home Lab agora" hidden>
       <span class="running-pill__text">Bloquear</span>
     </button>
-    <span class="status-pill status-pill--muted">v0.1.3</span>
+    <span class="status-pill status-pill--muted" data-app-version title="Versão do Home Lab">…</span>
   `
   footer.querySelector('.running-pill').addEventListener('click', () => setRoute('projects'))
   footer.querySelector('.face-lock-btn').addEventListener('click', async () => {
@@ -345,9 +345,13 @@ async function bootstrap() {
     window.location.hash = `#/${state.route}`
   }
 
-  // Prove the IPC pipe end-to-end.
+  // Prove the IPC pipe end-to-end. A versão da sidebar vem daqui
+  // (app.getVersion() no main) — número fixo no renderer mente a
+  // cada release.
+  let appVersion = null
   try {
     const pong = await window.api.app.ping()
+    appVersion = pong?.version || null
     console.log('[app:ping]', pong)
   } catch (err) {
     console.error('app:ping failed', err)
@@ -368,6 +372,8 @@ async function bootstrap() {
   })
 
   render()
+  const versionEl = sidebarEl?.querySelector('[data-app-version]')
+  if (versionEl) versionEl.textContent = appVersion ? `v${appVersion}` : 'versão ?'
 
   // App abre bloqueado se o bloqueio facial estiver armado.
   refreshFaceLock()

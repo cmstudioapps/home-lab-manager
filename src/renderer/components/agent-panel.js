@@ -20,7 +20,7 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     <div class="agent-panel__header">
       <div>
         <div class="agent-panel__title">Boby</div>
-        <div class="agent-panel__subtitle">só lê arquivos e banco</div>
+        <div class="agent-panel__subtitle">opera o servidor; não edita arquivos</div>
       </div>
       <div class="agent-panel__header-actions">
         <button type="button" class="agent-panel__icon-btn" data-action="sound" title="Som ao receber mensagem do Boby">Som</button>
@@ -329,7 +329,7 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
       ])
       soundEnabled = settings.soundEnabled !== false
       root.querySelector('.agent-panel__subtitle').textContent =
-        `${settings.providerLabel} · ${settings.model} · só lê arquivos e banco`
+        `${settings.providerLabel} · ${settings.model} · opera o servidor; não edita arquivos`
       root.querySelector('[data-action="sound"]').textContent = soundEnabled ? 'Som: ligado' : 'Som: desligado'
       root.querySelector('[data-action="autonomous"]').checked = autonomous.autonomous
       if (!settings.hasApiKey) {

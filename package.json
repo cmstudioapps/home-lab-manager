@@ -89,6 +89,10 @@
       {
         "from": "build/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "manual/boby.md",
+        "to": "manual/boby.md"
       }
     ]
   },

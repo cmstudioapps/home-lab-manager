@@ -10,7 +10,7 @@ import { createButton } from './button.js'
 import { confirmAction } from './confirm-dialog.js'
 import { showToast } from './toast.js'
 import { icon } from '../icons/icons.js'
-import { createRunOriginLine } from './run-origin.js'
+import { createRunOriginLine, fraseStatusProducao } from './run-origin.js'
 
 function formatDateTime(iso) {
   if (!iso) return 'data desconhecida'
@@ -256,19 +256,9 @@ export function createDeploySection({ project, loadDataFileTree }) {
       includeSqlite.input.checked = info.deployIncludeSqlite
       includeSqlite.input.disabled = false
 
-      if (!info.hasDeployment) {
-        statusEl.textContent = info.productionMode
-          ? 'Nada aplicado ainda. Clique em "Aplicar alterações" antes de iniciar o servidor.'
-          : 'Nada aplicado ainda. Aplique as alterações para congelar a primeira versão.'
-      } else if (pending.reason === 'extra-folders-changed') {
-        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}, mas as pastas extras mudaram desde o último aplicar. Clique em "Aplicar alterações" pra cópia voltar a ser réplica completa.`
-      } else if (pending.reason === 'copy-filter-outdated') {
-        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}, mas essa cópia foi feita com um filtro antigo que podia tirar arquivos das dependências (node_modules) e JSON de configuração (.cm-tunnel.json). Clique em "Aplicar alterações" pra recopiar completa.`
-      } else if (pending.pending) {
-        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)} — há alterações na pasta ainda não aplicadas.`
-      } else {
-        statusEl.textContent = `No ar com a versão de ${formatDateTime(info.lastDeployedAt)}. Nenhuma alteração pendente.`
-      }
+      // Frase pelo estado real (rodando/parado × produção on/off ×
+      // pendência) — nunca "no ar" com o servidor parado.
+      statusEl.textContent = fraseStatusProducao(info, pending, running, formatDateTime)
       exportBtn.disabled = busy || !info.hasDeployment
       openBtn.disabled = busy || !info.hasDeployment
       // Botão só chama pra ação quando há o que aplicar: nunca aplicado

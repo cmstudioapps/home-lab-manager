@@ -19,6 +19,7 @@ import * as deploy from '../deploy/service.js'
 import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
 import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
+import { lerManual, consultarManual, pesquisarManual } from './manual.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
@@ -137,6 +138,17 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
   const project = getProject(projectId)
 
   const tools = {
+    // Manual lido do disco a cada consulta (manual/boby.md fora do
+    // código): resumo enxuto por tópico ou só trechos por palavra —
+    // o manual inteiro nunca vai pro modelo.
+    async consultar_manual(params) {
+      return consultarManual(await lerManual(), params?.topico)
+    },
+
+    async pesquisar_manual(params) {
+      return pesquisarManual(await lerManual(), params?.palavra)
+    },
+
     async estado_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
       return json({
@@ -146,7 +158,13 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         temCopiaIsolada: deploy.hasDeployment(projectId),
         copiaAplicadaEm: settings.lastDeployedAt,
         ...(await pastasExtrasInfo(projectId)),
-        rodandoDe: settings.productionMode ? 'cópia isolada' : 'pasta original',
+        // Produção ligada sem cópia (projeto novo) não roda de lugar
+        // nenhum ainda: dizer "cópia isolada" seria inventar estado.
+        rodandoDe: !settings.productionMode
+          ? 'pasta original'
+          : deploy.hasDeployment(projectId)
+            ? 'cópia isolada'
+            : 'nada aplicado ainda — aplicar a primeira versão antes de iniciar',
         comandos: statusLine(projectId)
       })
     },
@@ -163,6 +181,11 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async ativar_modo_isolado() {
+      // Projeto novo já nasce em modo produção, sem cópia: ativar de
+      // novo não é erro, falta é aplicar a primeira versão.
+      if (deploy.getProjectDeploySettings(projectId).productionMode && !deploy.hasDeployment(projectId)) {
+        return 'O modo produção já está LIGADO (projeto novo nasce assim), mas ainda não existe cópia isolada. Aplica a primeira versão na aba Produção — ou pede pra eu aplicar — antes de iniciar.'
+      }
       if (!deploy.hasDeployment(projectId)) {
         return 'Não ativei: ainda não existe cópia isolada. Aplica uma versão na aba Produção primeiro.'
       }
@@ -454,6 +477,8 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
 
 export const TOOL_DOCS = `
 Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
+- [[!consultar_manual:{"topico":"produção"}]] — resumo enxuto de um tópico do manual (ambiente, produção, aplicar, rollback, limites, comandos, banco-json, bloqueio-facial)
+- [[!pesquisar_manual:{"palavra":"rollback"}]] — só trechos do manual que falam da palavra
 - [[!estado_projeto]] — nome, pasta, modo isolado e estado de cada comando
 - [[!ver_modo_isolado]] — se está no modo isolado, cópia aplicada e pendências
 - [[!ativar_modo_isolado]] / [[!desativar_modo_isolado]]

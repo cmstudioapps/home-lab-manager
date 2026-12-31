@@ -45,6 +45,42 @@ export function fraseDePasta(info, running) {
   }
 }
 
+/**
+ * Frase de status da aba Produção conforme o estado REAL: "no ar" só
+ * se algo está rodando, e da pasta que vale de verdade (produção
+ * desligado roda da original mesmo com cópia guardada). Antes era
+ * "No ar com a versão de…" fixo, mesmo parado/desligado.
+ * @param {{ productionMode?: boolean, lastDeployedAt?: string|null, hasDeployment?: boolean }} info
+ * @param {{ pending?: boolean, reason?: string }|null} pending
+ * @param {boolean} running
+ * @param {(iso: string|null) => string} formatDateTime
+ */
+export function fraseStatusProducao(info, pending, running, formatDateTime) {
+  if (!info?.hasDeployment) {
+    return info?.productionMode
+      ? 'Modo produção ligado, mas nada aplicado ainda. Clique em "Aplicar primeira versão" antes de iniciar o servidor.'
+      : 'Modo produção desligado: os comandos rodam direto da pasta original. Nada aplicado ainda — aplicar congela a primeira versão na cópia isolada.'
+  }
+  const quando = formatDateTime(info.lastDeployedAt)
+  const base = running
+    ? info.productionMode
+      ? `No ar da cópia isolada de ${quando}.`
+      : `No ar da pasta original (modo produção desligado). Cópia isolada de ${quando} guardada.`
+    : info.productionMode
+      ? `Parado — ao iniciar, roda da cópia isolada de ${quando}.`
+      : `Parado — ao iniciar, roda da pasta original (modo produção desligado). Cópia isolada de ${quando} guardada.`
+  if (pending?.reason === 'extra-folders-changed') {
+    return `${base} Mas as pastas extras mudaram desde o último aplicar. Clique em "Aplicar alterações" pra cópia voltar a ser réplica completa.`
+  }
+  if (pending?.reason === 'copy-filter-outdated') {
+    return `${base} Mas essa cópia foi feita com um filtro antigo que podia tirar arquivos das dependências (node_modules) e JSON de configuração (.cm-tunnel.json). Clique em "Aplicar alterações" pra recopiar completa.`
+  }
+  if (pending?.pending) {
+    return `${base} Há alterações na pasta original ainda não aplicadas.`
+  }
+  return `${base} Nenhuma alteração pendente.`
+}
+
 /** Caminho resumido pra caber no selo: ~ no lugar da home, cauda se longo. */
 export function caminhoResumido(caminho) {
   if (!caminho) return ''

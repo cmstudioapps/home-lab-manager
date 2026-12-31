@@ -515,8 +515,10 @@ export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, 
   if (!productionMode) return originalCwd
 
   if (!hasDeployment(projectId)) {
+    // Projeto novo nasce em modo produção sem cópia: a mensagem tem
+    // que ensinar o próximo passo, não parecer erro do servidor.
     throw new Error(
-      'Tem alteração nova na pasta que ainda não foi aplicada. Clique em "Aplicar alterações" antes de iniciar.'
+      'Modo produção ligado, mas nada aplicado ainda. Abra a aba Produção do projeto e clique em "Aplicar primeira versão" antes de iniciar.'
     )
   }
 

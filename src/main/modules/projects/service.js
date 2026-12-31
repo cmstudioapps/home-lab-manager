@@ -88,10 +88,16 @@ export async function createProject(input) {
   const status = input.status && STATUS_VALUES.includes(input.status) ? input.status : 'stopped'
 
   try {
+    // Projeto novo já nasce em modo produção (production_mode = 1):
+    // importar/criar não pede clique extra pra proteger o servidor.
+    // Nasce SEM cópia aplicada — iniciar antes de aplicar a primeira
+    // versão é recusado com orientação (deploy/resolveEffectiveCwd),
+    // e a frase de origem no card/Produção diz isso. Só o INSERT
+    // muda: o DEFAULT da coluna e projetos existentes ficam como estão.
     const result = db
       .prepare(
-        `INSERT INTO projects (name, directory, icon, color, tech, port, status)
-         VALUES (@name, @directory, @icon, @color, @tech, @port, @status)`
+        `INSERT INTO projects (name, directory, icon, color, tech, port, status, production_mode)
+         VALUES (@name, @directory, @icon, @color, @tech, @port, @status, 1)`
       )
       .run({
         name: input.name,

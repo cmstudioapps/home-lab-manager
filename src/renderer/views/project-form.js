@@ -136,6 +136,16 @@ export function openProjectForm({ mode, initial = {}, directoryLocked = false, o
 
   fields.appendChild(techPortRow)
 
+  // Projeto novo já nasce em modo produção: avisar aqui evita o
+  // susto de clicar Iniciar e ser recusado sem entender por quê.
+  if (mode === 'create') {
+    const productionHint = document.createElement('div')
+    productionHint.className = 'field__hint'
+    productionHint.textContent =
+      'O projeto já entra em modo produção: o servidor roda de uma cópia isolada protegida. Antes de iniciar pela primeira vez, abra a aba Produção dele e clique em "Aplicar primeira versão".'
+    fields.appendChild(productionHint)
+  }
+
   const errorEl = document.createElement('div')
   errorEl.className = 'field__error'
   errorEl.style.display = 'none'

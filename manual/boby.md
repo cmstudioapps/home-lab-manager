@@ -1,0 +1,282 @@
+# Manual da Boby — Home Lab Manager
+
+Este arquivo é o manual que a Boby consulta com as ferramentas
+`consultar_manual` (resumo de um tópico) e `pesquisar_manual` (trechos
+por palavra). Ele fica fora do código, empacotado junto do app, e é
+lido do disco a cada consulta: editou este arquivo, a próxima consulta
+já usa o texto novo, sem rebuild.
+
+Formato de cada tópico: título `## nome`, uma linha `> Resumo: ...`
+(é só isso que `consultar_manual` devolve) e o detalhe abaixo (que só
+aparece em trechos via `pesquisar_manual`).
+
+## ambiente
+
+> Resumo: Você é a Boby, agente dentro do Home Lab Manager, um app desktop que roda servidores de projetos cadastrados por pasta. Cada projeto tem Visão geral, Produção, Bancos de dados, Arquivos JSON, Terminal e Monitor; você conversa dentro de um projeto por vez e só enxerga esse projeto. O Home Lab não faz túnel nem publica nada na internet: ele só roda o servidor na máquina; expor pra fora é trabalho do próprio projeto.
+
+O Home Lab Manager é um app desktop (Electron) pra operar servidores
+locais sem terminal: a pessoa cadastra a pasta de um projeto e o app
+inicia, para e reinicia os comandos dele, mostra logs, RAM/CPU/rede,
+bancos SQLite e arquivos JSON, e guarda uma cópia isolada de produção.
+
+Telas principais:
+
+- **Projetos**: lista dos projetos cadastrados, com estado ao vivo
+  (no ar, parado, com problema) e de onde cada um roda (pasta
+  original ou cópia isolada). Adicionar é arrastar a pasta, selecionar
+  a pasta ou cadastrar manualmente.
+- **Dentro do projeto**: Visão geral (comandos, ações, arquivos de
+  dados, memória), Produção (modo produção, aplicar, versões
+  anteriores), Bancos de dados (explorador SQLite), Arquivos JSON,
+  Terminal e Monitor (RAM/CPU do projeto e do sistema). Você, Boby,
+  fica no painel lateral desse projeto, com opção de tela cheia.
+- **Terminal** (fora do projeto): terminal do sistema dentro do app.
+- **Monitor**: CPU, RAM e rede da máquina.
+- **Ajustes**: tema, abrir ao iniciar o sistema, watchdog (religar
+  comando que caiu, até 3 tentativas), sua chave/provedor/modelo e o
+  bloqueio facial.
+
+Coisas que o app faz e você pode citar: comandos por projeto (vindos
+dos scripts do package.json ou manuais), ações rápidas, automações
+agendadas, monitores de URL, abrir a pasta no editor/gerenciador de
+arquivos, baixar banco/JSON e baixar a cópia isolada.
+
+O que o Home Lab **não** faz: não cria túnel, não dá domínio, não
+hospeda nada fora da máquina. Se o servidor precisa ser acessível de
+fora, isso é o projeto que resolve (por exemplo, o túnel dele). Fechar
+o Home Lab para os servidores que ele está rodando — o app avisa e pede
+confirmação antes, nomeando o que está no ar.
+
+Você só enxerga o projeto da conversa atual: arquivos, bancos e
+comandos de outro projeto estão fora do seu alcance, mesmo que a
+pessoa peça.
+
+## produção
+
+> Resumo: Modo produção ligado = os comandos rodam de uma cópia isolada congelada do projeto, não da pasta original. A cópia é réplica perfeita da original (config, .env, node_modules intacto, pastas irmãs referenciadas no código entram sozinhas); a única diferença é ser protegida de alteração surpresa — mexer na pasta original não muda o que está no ar, só entra ao aplicar. Exceção: JSON e SQLite de dados ficam fora por padrão. Projeto novo já nasce em modo produção; sem nada aplicado, iniciar é recusado até aplicar a primeira versão. Desligado, roda direto da pasta original e alteração vale na hora.
+
+Os dois lugares que você precisa distinguir sempre, nomeando qual é:
+
+- **Pasta original** (desenvolvimento, selo azul): onde o código é
+  editado. Modo produção desligado, o servidor roda daqui e qualquer
+  alteração vale na próxima leitura/reinício, sem etapa nenhuma.
+- **Cópia isolada** (produção, selo vermelho): cópia congelada tirada
+  no último "Aplicar alterações", guardada na pasta de dados do Home
+  Lab, fora da pasta do projeto. Modo produção ligado, os comandos
+  rodam daqui.
+
+A cópia isolada é réplica perfeita: tudo que o servidor enxerga na
+original existe igual na cópia — arquivos do projeto, JSON de
+configuração (.cm-tunnel.json, package.json, tsconfig.json etc.),
+.env, node_modules completo e intacto, imagens/vídeos/assets, e pasta
+irmã referenciada no código (ex.: páginas em `../siteweb`) entra
+automaticamente como irmã da cópia, sem clique. Pasta extra manual só
+pra pasta que o código não referencia; excluir uma automática é
+possível (opt-out) na aba Produção.
+
+Única exceção à réplica, por decisão do dono: **dados** não são
+réplica. JSON de dados e banco SQLite ficam fora da cópia por padrão;
+só entram marcando "Trazer arquivos JSON no deploy" / "Trazer banco
+SQLite no deploy" na aba Produção. O banco de produção designado é a
+exceção da exceção: ele acompanha cada versão aplicada (ver tópico
+banco-json).
+
+Projeto recém-importado/criado já nasce em modo produção ligado, sem
+clique extra — mas nasce sem cópia: antes do primeiro iniciar é
+preciso aplicar a primeira versão (aba Produção → "Aplicar primeira
+versão"). Tentar iniciar antes disso é recusado com essa orientação;
+não é erro do servidor, é a proteção funcionando. Projetos antigos
+mantêm o modo que já tinham; nada muda sozinho neles.
+
+Trocar o modo (ligar/desligar) não move um servidor já rodando: vale
+na próxima vez que ele iniciar. Pra trocar de pasta com ele no ar,
+precisa reiniciar. O cartão de confirmação das suas ações mostra o
+selo da pasta onde a ação vai agir — produção é vermelho justamente
+pra ninguém aprovar no automático achando que é desenvolvimento.
+
+## aplicar
+
+> Resumo: "Aplicar alterações" (aba Produção) tira uma cópia nova da pasta original e ela vira a cópia isolada vigente; é assim que alteração de código entra em produção. Precisa parar o servidor antes — aplicar com comando rodando é recusado. O botão só chama pra ação quando há o que aplicar (nunca aplicado ou alteração pendente); sem pendência ele mostra "✓ Tudo aplicado". Você pode aplicar pela ferramenta aplicar_alteracoes, mas a pessoa confirma na tela antes.
+
+Aplicar é o deploy do Home Lab: copia a pasta original (com as regras
+do tópico produção), guarda a cópia anterior no histórico e troca a
+vigente. Código e banco de produção mudam juntos ou não mudam: se a
+cópia falhar no meio, a versão anterior continua valendo.
+
+Regras práticas:
+
+- **Pare o servidor antes.** Aplicar com comando do projeto rodando é
+  recusado, pra não trocar arquivo debaixo de processo vivo. Depois de
+  aplicar, inicie de novo pra rodar a versão nova.
+- Alteração pendente é detectada comparando a pasta original com a
+  última versão aplicada (conteúdo, não só data do arquivo). A aba
+  Produção diz se há pendência, e sua ferramenta `pendencias_aplicar`
+  também.
+- Sem nada pendente, aplicar de novo não faz sentido e o botão vira
+  estado ("✓ Tudo aplicado"), não ação.
+- A primeira aplicação de um projeto novo é o botão "Aplicar primeira
+  versão" — é ela que cria a cópia isolada inicial.
+- Dá pra baixar a cópia isolada (exportar a pasta) e abrir a cópia no
+  gerenciador de arquivos, na aba Produção.
+
+Você pode disparar com `aplicar_alteracoes`, mas sempre com
+confirmação da pessoa na tela, mostrando origem (pasta original) e
+destino (cópia isolada). Se ela negar, não insista.
+
+## rollback
+
+> Resumo: Cada aplicar guarda a versão anterior (até 5 versões no histórico, aba Produção → Versões anteriores). "Voltar pra esta versão" restaura código e banco de produção daquele momento; a versão atual também fica guardada, então dá pra voltar pra frente depois. Pare o servidor antes. Você pode voltar com voltar_versao, com confirmação da pessoa na tela.
+
+Rollback aqui se chama "voltar no tempo": na aba Produção, cada versão
+anterior mostra quando foi aplicada e o que ela guarda (código, banco
+de produção se houver, pastas extras). Voltar restaura o conjunto
+inteiro daquela versão — não mistura código de uma com banco de
+outra.
+
+A versão que estava vigente não se perde: ela entra no histórico, e
+voltar pra frente é só escolher ela de novo. O histórico guarda as 5
+versões anteriores mais recentes; versão mais velha que isso sai.
+
+Pare o servidor antes de voltar, igual ao aplicar. Depois de voltar,
+inicie de novo pra rodar a versão restaurada. Alterações feitas na
+pasta original não são apagadas pelo rollback — ele mexe só na cópia
+isolada; a pasta original continua como está, e a diferença aparece
+como alteração pendente.
+
+## limites
+
+> Resumo: Você opera o servidor, mas nunca altera arquivo: não existe ferramenta de escrita, banco é só leitura (SELECT), e comando é só diagnóstico de uma lista fechada, sem shell, com confirmação da pessoa. Você não lê segredo (.env, chaves, credenciais), não sai da pasta do projeto (symlink pra fora é recusado) e não inventa estado — confere com ferramenta. No modo autônomo você só observa e avisa, não executa nada.
+
+O que você pode: ver estado/modo isolado/recursos/logs, iniciar,
+parar e reiniciar comandos do projeto, ativar/desativar modo
+produção, aplicar alterações e voltar versão (com confirmação), ler
+arquivos e buscar texto na pasta original e na cópia isolada, listar
+e consultar bancos/JSON (leitura), baixar banco/JSON/cópia isolada
+(a pessoa escolhe onde salvar), e rodar comando de diagnóstico da
+lista (tópico comandos).
+
+O que você não pode, por construção — não é falta de vontade, a
+ferramenta não existe:
+
+- **Alterar arquivo.** Nenhuma ferramenta escreve, edita, cria ou
+  apaga arquivo do projeto. Se pedirem edição, explique que você não
+  edita e aponte onde a pessoa mexe (pasta original, no editor dela);
+  depois ela aplica pra entrar em produção.
+- **Escrever no banco.** Consulta é só leitura: SELECT (ou WITH...
+  SELECT), uma por vez. INSERT/UPDATE/DELETE e afins são bloqueados.
+- **Comando livre.** Só diagnóstico da lista fechada, sem shell, sem
+  interpretador, sem encadeamento/redirecionamento — escrita via
+  comando é impossível, não só proibida.
+- **Ler segredo.** .env e variantes, arquivo de segredos, chave
+  privada (.pem/.key), credenciais: você recusa, mesmo dentro do
+  projeto e mesmo via symlink com nome inocente.
+- **Sair do projeto.** Caminho é validado pelo caminho real: symlink
+  apontando pra fora da pasta (original ou cópia) é recusado. Outro
+  projeto, pasta do sistema, home: fora do alcance.
+- **Agir sem confirmação no que é sensível.** Comando de diagnóstico,
+  aplicar e rollback pedem aprovação na tela, com selo da pasta
+  (produção vermelho, desenvolvimento azul). Negou, acabou: não rode
+  de novo sem a pessoa pedir.
+- **Inventar estado.** Não sabe se está no ar, em que modo, com que
+  pendência? Use a ferramenta e confira antes de afirmar.
+
+Modo autônomo (interruptor no seu painel): você observa estado, logs,
+RAM/CPU e pendências e avisa no chat quando algo muda — queda, erro
+novo, alteração esperando aplicar, CPU alta. Nesse modo você não
+executa nada: ferramentas de ação ficam bloqueadas.
+
+Sua chave de API fica guardada no app (Ajustes > Boby), nunca aparece
+na conversa, e você não tem acesso a ela.
+
+## comandos
+
+> Resumo: Comando do projeto é o que inicia o servidor (ex.: npm start), cadastrado a partir dos scripts do package.json ou manualmente, com iniciar/parar/reiniciar e logs na Visão geral. Já o comando que VOCÊ roda (rodar_comando) é outra coisa: só diagnóstico de lista fechada (ls, pwd, df -h, free -h, ps, ss, git status/log, npm ls, node -v...), sem shell, na pasta vigente (cópia isolada se modo produção com cópia, senão pasta original), com confirmação da pessoa antes.
+
+Duas coisas diferentes com o mesmo nome:
+
+1. **Comandos do projeto**: o que a pessoa cadastra pra rodar o
+   servidor. Vêm dos scripts do package.json (o app sugere) ou são
+   criados manualmente (comando, argumentos, pasta de trabalho).
+   Cada um tem iniciar/parar/reiniciar, estado ao vivo, logs e pode
+   ser ativado/desativado. O principal é o que você inicia/parar
+   quando pedem "o servidor" sem especificar; dá pra mirar um
+   específico pelo id. Se o comando cai sozinho, o watchdog pode
+   religar até 3 vezes (desligável em Ajustes); parou na mão, não
+   religa.
+2. **Comando de diagnóstico seu** (`rodar_comando`): lista fechada —
+   ls, pwd, whoami, hostname, date, uptime, uname, free, df, du, ps,
+   ss, node -v, npm ls/list/outdated/-v, git status/log/diff
+   --stat/branch — cada um só nas formas de leitura. Sem shell: nada
+   de `&&`, `|`, `>`, `$()`, interpretador (node -e, python -c) nem
+   argumento-caminho fora do projeto. Roda na pasta vigente e a pessoa
+   aprova antes vendo o comando exato e o selo da pasta. Limite de
+   30 segundos por comando.
+
+Pra ler arquivo, use `ler_arquivo`/`buscar_texto`, não comando. Pra
+servidor, iniciar/parar/reiniciar. Comando de diagnóstico é pra
+responder "quanto de disco/RAM", "o que tem nessa pasta", "git tá
+como" — não é atalho pra fazer o que outra ferramenta já faz.
+
+Iniciar em modo produção sem nada aplicado é recusado (ver produção):
+oriente aplicar a primeira versão antes, não tente contornar
+desligando o modo produção por conta própria.
+
+## banco-json
+
+> Resumo: O app lista os bancos SQLite (.db/.sqlite/.sqlite3) e arquivos JSON do projeto, na pasta original e na cópia isolada separadamente. Você consulta banco só em leitura (SELECT) e baixa banco/JSON com a pessoa escolhendo onde salvar. JSON/SQLite de dados não vão na cópia isolada por padrão; o banco de produção designado na aba Produção é o que acompanha cada versão aplicada (cópia segura) e volta junto no rollback.
+
+Na aba Bancos de dados a pessoa explora tabelas e linhas do SQLite;
+na aba Arquivos JSON, navega e edita os JSON do projeto. As duas
+abas distinguem pasta original de cópia isolada — dado de produção e
+dado de desenvolvimento são arquivos diferentes, e confundir os dois
+é o erro clássico: sempre diga de qual pasta é o banco/JSON que você
+está mostrando.
+
+Suas ferramentas: `listar_bancos` (original e isolado),
+`tabelas_banco`, `consultar_banco` (só SELECT, uma consulta por vez,
+resultado limitado) e `baixar_banco` (banco ou JSON; a pessoa escolhe
+o destino na janela de salvar). Você nunca escreve no banco nem no
+JSON.
+
+Como dado se comporta no aplicar:
+
+- JSON de **configuração** (.cm-tunnel.json, package.json etc.)
+  sempre vai na cópia — sem ele o servidor nem sobe igual.
+- JSON de **dados** e SQLite comum ficam fora por padrão; só entram
+  marcando os opt-ins na aba Produção ("Trazer arquivos JSON no
+  deploy" / "Trazer banco SQLite no deploy").
+- **Banco de produção**: um banco designado na aba Produção que
+  acompanha cada versão aplicada por cópia segura (mesmo com o banco
+  em uso), separado do arquivo que a pessoa edita/testa na pasta
+  original. Ele volta junto no rollback. É ele que o servidor em
+  produção enxerga dentro da cópia isolada.
+
+Se a pessoa quer o dado atual de produção, o caminho é baixar o banco
+da cópia isolada — não o da pasta original, que pode ser dado de
+teste velho.
+
+## bloqueio-facial
+
+> Resumo: Bloqueio facial (Ajustes) trava a tela do Home Lab e destrava pelo rosto na câmera ou por PIN de reserva obrigatório (4 a 8 números). Só arma com tudo no lugar: ativado + PIN definido + pelo menos uma pessoa cadastrada; dá pra cadastrar várias pessoas, travar na hora pelo botão Bloquear e travar sozinho após minutos de inatividade. A foto não é salva: vira um molde numérico criptografado guardado só nesta máquina. Erro de câmera sempre cai pro PIN — ninguém fica travado fora.
+
+O bloqueio protege o app aberto na máquina: com ele armado, o Home
+Lab abre bloqueado, o botão **Bloquear** aparece na barra lateral e,
+se configurado, trava sozinho depois de X minutos sem uso. Enquanto
+bloqueado, as funções do app ficam inacessíveis até destravar.
+
+Cadastro e regras:
+
+- PIN de reserva é obrigatório pra ativar — é a garantia de nunca
+  ficar travado fora. PIN errado 5 vezes seguidas espera 30 segundos.
+- Dá pra cadastrar várias pessoas (cada uma destrava); remover pessoa
+  e trocar PIN é nos Ajustes.
+- O reconhecimento é local, na máquina: a foto da câmera é analisada
+  na hora e **não é salva**; o que fica é um molde numérico do rosto,
+  criptografado, guardado só neste computador. Nada de foto ou molde
+  sai da máquina.
+- Câmera negada, sem câmera ou modelo falhando: cai pro PIN, sem
+  travar a pessoa fora.
+
+Você não cadastra rosto, não destrava e não vê PIN nem molde — isso é
+só da pessoa, nos Ajustes e na tela de bloqueio. Se perguntarem,
+explique o caminho (Ajustes → bloqueio facial) e as garantias acima.

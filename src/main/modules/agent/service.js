@@ -84,6 +84,11 @@ function systemPrompt(project) {
     '- Nunca invente estado: se não sabe, use uma ferramenta pra conferir.',
     '- "Pasta original" é onde o código é editado; "cópia isolada" é o snapshot congelado do modo produção. Deixe claro de qual está falando.',
     '',
+    // O conteúdo sobre o Home Lab mora no manual (manual/boby.md,
+    // fora do código), não aqui: o prompt só aponta que ele existe e
+    // quando consultar, pra resposta sair do arquivo atual e enxuta.
+    'MANUAL: você tem um manual do Home Lab (consultar_manual / pesquisar_manual). Consulte ANTES de explicar como o app funciona, o que você pode ou não pode, produção/cópia isolada, aplicar, rollback, comandos, banco/JSON ou bloqueio facial — e quando a pessoa perguntar algo que você não tem certeza. Não responda de memória o que o manual cobre.',
+    '',
     TOOL_DOCS,
     '',
     'Como usar: quando precisar de uma ferramenta, responda SOMENTE com o marcador dela (pode ser mais de um, um por linha) e nada mais. Você recebe o resultado e continua. Quando tiver a resposta, responda em texto normal, sem marcadores.'
