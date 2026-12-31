@@ -346,3 +346,18 @@ body.is-resizing-boby {
   letter-spacing: 2px;
 }
 .agent-confirm__senha-erro { color: #dc2626; font-weight: 600; min-height: 1em; }
+
+/* Aba Arquivos da Boby + código com highlight (só leitura). */
+.boby-files__list { display:flex; flex-direction:column; gap:6px; margin:12px 0; }
+.boby-files__item { text-align:left; padding:9px 12px; border:1px solid var(--color-border); border-radius:8px; background:transparent; color:inherit; cursor:pointer; font:inherit; }
+.boby-files__item:hover, .boby-files__item.is-active { border-color:var(--color-accent,#2563eb); }
+.boby-files__empty, .boby-files__note { opacity:.8; }
+.boby-files__bar { display:flex; gap:8px; align-items:center; margin:8px 0; }
+.boby-files__bar strong { margin-right:auto; }
+.boby-code { overflow:auto; max-height:65vh; border:1px solid var(--color-border); border-radius:8px; padding:10px 0; font-family:ui-monospace,monospace; font-size:12.5px; line-height:1.5; }
+.boby-code__line { display:flex; white-space:pre; }
+.boby-code__num { width:3.2em; flex:none; text-align:right; padding-right:1em; opacity:.45; user-select:none; }
+.boby-code__tok--keyword { color:#c026d3; font-weight:600; }
+.boby-code__tok--string { color:#16a34a; }
+.boby-code__tok--comment { color:#888; font-style:italic; }
+.boby-code__tok--number { color:#ea580c; }

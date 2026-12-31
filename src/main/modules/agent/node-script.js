@@ -195,3 +195,28 @@ export async function apagarScriptNode({ scriptsDir, nome, confirm }) {
   await fs.unlink(alvo)
   return { aplicado: true, nome: nomeLimpo }
 }
+
+/** Lista detalhada pra área "Arquivos da Boby" (só os dela). */
+export async function listarScriptsDetalhado({ scriptsDir }) {
+  const pasta = await pastaDela(scriptsDir)
+  const entries = await fs.readdir(pasta, { withFileTypes: true }).catch(() => [])
+  const arquivos = []
+  for (const e of entries) {
+    if (!e.isFile() || !e.name.endsWith('.js')) continue
+    const stat = await fs.stat(path.join(pasta, e.name)).catch(() => null)
+    if (stat) arquivos.push({ nome: e.name, tamanho: stat.size, modificadoEm: stat.mtimeMs })
+  }
+  return arquivos.sort((a, b) => a.nome.localeCompare(b.nome))
+}
+
+/** Lê SÓ script dela pra pessoa ver o código (somente leitura). */
+export async function lerScriptNode({ scriptsDir, nome }) {
+  const nomeLimpo = validarNomeScript(nome)
+  const pasta = await pastaDela(scriptsDir)
+  const { alvo, existe } = await alvoProprio(pasta, nomeLimpo)
+  if (!existe) throw new Error(`Não existe arquivo da Boby chamado ${nomeLimpo} (temporário some depois de rodar).`)
+  const stat = await fs.stat(alvo)
+  if (stat.size > MAX_CODIGO) throw new Error('Arquivo grande demais pra mostrar aqui.')
+  const codigo = await fs.readFile(alvo, 'utf8')
+  return { nome: nomeLimpo, codigo, tamanho: stat.size, modificadoEm: stat.mtimeMs }
+}

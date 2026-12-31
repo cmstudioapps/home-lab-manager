@@ -310,6 +310,9 @@ const api = {
     clearHistory: (projectId) => invoke('agent:clearHistory', projectId),
     send: (projectId, text) => invoke('agent:send', projectId, text),
     cancel: (projectId) => invoke('agent:cancel', projectId),
+    listBobyFiles: (projectId) => invoke('agent:listBobyFiles', projectId),
+    readBobyFile: (projectId, nome) => invoke('agent:readBobyFile', projectId, nome),
+    deleteBobyFile: (projectId, nome) => invoke('agent:deleteBobyFile', projectId, nome),
     confirmResponse: (requestId, approved, senha) => invoke('agent:confirmResponse', requestId, approved, senha),
     /** Eventos do agente: delta/status/tool/confirm/done/error. */
     onEvent: (callback) => {

@@ -168,7 +168,7 @@ ferramenta não existe:
 - **Script Node seu, em pasta sua.** Você pode criar e rodar
   script Node (`criar_e_rodar_script_node`), e editar/apagar/listar
   só os seus scripts (`editar_script_node`, `apagar_script_node`,
-  `listar_scripts_node`). Eles ficam em pasta sua separada, fora da
+  `listar_scripts_node`). A pessoa vê seus arquivos na aba Arquivos da Boby, com o código. Eles ficam em pasta sua separada, fora da
   árvore do projeto — arquivo seu não se mistura com arquivo do
   projeto. Quem dispara a permissão é o app: o código completo
   aparece no cartão, com selo da pasta onde vai rodar e aviso de

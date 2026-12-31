@@ -41,6 +41,7 @@ import { createActionsSection } from '../components/actions-section.js'
 import { createDeploySection } from '../components/deploy-section.js'
 import { createEditorButton } from '../components/editor-buttons.js'
 import { createAgentPanel } from '../components/agent-panel.js'
+import { createBobyFilesTab } from '../components/boby-files.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
@@ -96,7 +97,8 @@ const TAB_IDS = {
   SQLITE: 'sqlite',
   JSON: 'json',
   TERMINAL: 'terminal',
-  MONITOR: 'monitor'
+  MONITOR: 'monitor',
+  BOBY_FILES: 'boby-files'
 }
 
 const TABS = [
@@ -107,7 +109,8 @@ const TABS = [
   { id: TAB_IDS.JSON, label: 'Arquivos JSON', icon: 'json' },
   { id: TAB_IDS.TERMINAL, label: 'Terminal', icon: 'terminal' },
   { separator: true },
-  { id: TAB_IDS.MONITOR, label: 'Monitor', icon: 'monitor' }
+  { id: TAB_IDS.MONITOR, label: 'Monitor', icon: 'monitor' },
+  { id: TAB_IDS.BOBY_FILES, label: 'Arquivos da Boby', icon: 'file' }
 ]
 
 // Same rationale as components/commands-section.js: there's no unmount
@@ -365,6 +368,8 @@ export function renderProjectDetailView({ project, onBack }) {
         return buildTerminalTab()
       case TAB_IDS.MONITOR:
         return buildMonitorTab()
+      case TAB_IDS.BOBY_FILES:
+        return createBobyFilesTab({ project })
       default:
         return { element: document.createElement('div') }
     }

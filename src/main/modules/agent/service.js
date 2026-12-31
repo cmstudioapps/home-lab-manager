@@ -17,6 +17,7 @@ import { chatCompletion } from './llm-client.js'
 import { runAgentLoop, stripMarkers } from './harness.js'
 import { buildTools, TOOL_DOCS } from './tools.js'
 import { hasPin, verifyPin } from '../facelock/service.js'
+import { listarScriptsDetalhado, lerScriptNode, apagarScriptNode } from './node-script.js'
 
 const HISTORY_LIMIT = 100
 const CONTEXT_MESSAGES = 20
@@ -387,4 +388,21 @@ async function maybeCompact(projectId, config, emit) {
   } finally {
     compacting.delete(projectId)
   }
+}
+
+// Arquivos da Boby: a pessoa vê no Home Lab o código que ela cria
+// (só os dela, fora do projeto — não é viewer do código do projeto).
+function bobyScriptsDir(projectId) {
+  getProject(projectId)
+  return path.join(app.getPath('userData'), 'boby-scripts', String(projectId))
+}
+export async function listBobyFiles(projectId) {
+  return { arquivos: await listarScriptsDetalhado({ scriptsDir: bobyScriptsDir(projectId) }), temporario: isScriptsTemporary() }
+}
+export async function readBobyFile(projectId, nome) {
+  return lerScriptNode({ scriptsDir: bobyScriptsDir(projectId), nome })
+}
+export async function deleteBobyFile(projectId, nome) {
+  // Confirmação é da UI (diálogo); aqui só apaga arquivo dela validado.
+  return apagarScriptNode({ scriptsDir: bobyScriptsDir(projectId), nome, confirm: async () => true })
 }
