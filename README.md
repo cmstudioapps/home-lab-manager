@@ -102,6 +102,11 @@ desenvolvimento. Só entram marcando *"Trazer arquivos JSON no deploy"*
   isolada inteira** (com as pastas extras como irmãs) e **abrir a cópia
   no gerenciador de arquivos**. Arquivos de dados (SQLite e JSON) têm
   botão de baixar na lista; banco em WAL leva `-wal`/`-shm` junto.
+  Lista, visualizador e download mostram só a origem vigente, sem
+  misturar: rodando em produção, só os arquivos da cópia isolada (o
+  banco de produção preservado); rodando na original, só os dela;
+  parado com cópia existente, a pessoa escolhe, com selo Produção
+  (vermelho) ou Desenvolvimento (azul) e o caminho.
 
 ### De onde está rodando, sempre claro
 

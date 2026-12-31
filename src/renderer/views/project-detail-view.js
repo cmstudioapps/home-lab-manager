@@ -378,6 +378,106 @@ export function renderProjectDetailView({ project, onBack }) {
   }
 
   // ---- Visão geral tab --------------------------------------------------
+
+  // ---- Origem dos arquivos de dados ---------------------------------
+  // Lista, visualizador e download seguem a origem vigente, igual
+  // terminal/editor: servidor rodando manda (produção = cópia isolada,
+  // onde mora o banco designado preservado; original =
+  // desenvolvimento); parado com cópia existente, a pessoa escolhe
+  // explicitamente. Antes lia sempre a pasta original — em produção
+  // o usuário via/editava/baixava o banco de desenvolvimento achando
+  // que era o de produção.
+  let dataOriginChoice = null // 'isolada' | 'original' (escolha quando parado)
+  let dataOriginStatePromise = null
+  function resolveDataOriginState() {
+    if (!dataOriginStatePromise) {
+      dataOriginStatePromise = (async () => {
+        let info = null
+        let running = false
+        try {
+          const [deployInfo, cmds, statuses] = await Promise.all([
+            window.api.deploy.getInfo(project.id),
+            window.api.commands.list(project.id),
+            window.api.processes.listStatuses()
+          ])
+          info = deployInfo
+          const ids = new Set(cmds.map((c) => c.id))
+          running = statuses.some(
+            (st) => ids.has(st.commandId) && (st.status === 'running' || st.status === 'starting')
+          )
+        } catch { info = null }
+        const decisao = decidirPastaTerminal(info, running)
+        return { info, running, decisao }
+      })()
+    }
+    return dataOriginStatePromise
+  }
+
+  /** Origem efetiva ou null se parado e ainda sem escolha. */
+  async function effectiveDataOrigin() {
+    const { info, running, decisao } = await resolveDataOriginState()
+    let tipo = null
+    if (decisao.acao === 'abrir') tipo = decisao.tipo
+    else tipo = dataOriginChoice
+    if (!tipo) return { tipo: null, caminho: null, info, running, precisaEscolher: true }
+    const caminho = tipo === 'isolada' && info?.snapshotDir ? info.snapshotDir : project.directory
+    if (tipo === 'isolada' && !info?.snapshotDir) tipo = 'original'
+    return { tipo, caminho, info, running, precisaEscolher: false }
+  }
+
+  function dataOriginBar(origem, { onChoose } = {}) {
+    const barra = document.createElement('div')
+    barra.className = `terminal-origin-bar terminal-origin-bar--${origem.tipo === 'isolada' ? 'isolated' : 'original'}`
+    const rotulo = document.createElement('span')
+    rotulo.textContent = 'Arquivos de dados de:'
+    barra.append(rotulo, createFolderBadge({ tipo: origem.tipo, caminho: origem.caminho }))
+    const nota = document.createElement('span')
+    nota.className = 'terminal-origin-bar__nota'
+    nota.textContent = origem.tipo === 'isolada'
+      ? 'É o banco de produção (preservado ao aplicar). Abrir, editar e baixar mexem nele.'
+      : 'É o banco de desenvolvimento, da pasta original.'
+    barra.appendChild(nota)
+    if (onChoose && origem.info?.snapshotDir && !origem.running) {
+      const trocar = document.createElement('button')
+      trocar.type = 'button'
+      trocar.className = 'btn btn--secondary'
+      trocar.textContent = origem.tipo === 'isolada' ? 'Ver os da pasta original' : 'Ver os de produção'
+      trocar.addEventListener('click', () => onChoose(origem.tipo === 'isolada' ? 'original' : 'isolada'))
+      barra.appendChild(trocar)
+    }
+    return barra
+  }
+
+  function dataOriginAsk(onChoose) {
+    const box = document.createElement('div')
+    box.className = 'terminal-origin-ask'
+    const titulo = document.createElement('p')
+    titulo.className = 'terminal-origin-ask__titulo'
+    titulo.textContent = 'O servidor está parado. Você quer ver os arquivos de dados de onde?'
+    box.appendChild(titulo)
+    const opcoes = document.createElement('div')
+    opcoes.className = 'terminal-origin-ask__opcoes'
+    resolveDataOriginState().then(({ info }) => {
+      const isoladaBtn = document.createElement('button')
+      isoladaBtn.type = 'button'
+      isoladaBtn.className = 'btn btn--secondary terminal-origin-ask__btn'
+      isoladaBtn.append(createFolderBadge({ tipo: 'isolada', caminho: info?.snapshotDir }))
+      isoladaBtn.addEventListener('click', () => onChoose('isolada'))
+      const originalBtn = document.createElement('button')
+      originalBtn.type = 'button'
+      originalBtn.className = 'btn btn--secondary terminal-origin-ask__btn'
+      originalBtn.append(createFolderBadge({ tipo: 'original', caminho: project.directory }))
+      originalBtn.addEventListener('click', () => onChoose('original'))
+      opcoes.append(isoladaBtn, originalBtn)
+    })
+    box.appendChild(opcoes)
+    const nota = document.createElement('p')
+    nota.className = 'terminal-origin-ask__nota'
+    nota.textContent = 'Produção é a cópia isolada, onde o servidor grava de verdade. Pasta original é o desenvolvimento.'
+    box.appendChild(nota)
+    return box
+  }
+
   function buildOverviewTab() {
     const wrap = document.createElement('div')
 
@@ -457,6 +557,8 @@ export function renderProjectDetailView({ project, onBack }) {
     `
     dbCard.appendChild(titleRow)
 
+    const originHost = document.createElement('div')
+    dbCard.appendChild(originHost)
     const treeHost = document.createElement('div')
     treeHost.innerHTML = `<div class="db-tree-empty">Procurando arquivos de dados…</div>`
     dbCard.appendChild(treeHost)
@@ -508,8 +610,22 @@ export function renderProjectDetailView({ project, onBack }) {
       }
     })
 
-    loadDataFileTree()
-      .then((tree) => {
+    async function renderDataFiles() {
+      const origem = await effectiveDataOrigin()
+      if (origem.precisaEscolher) {
+        originHost.replaceChildren()
+        treeHost.replaceChildren(dataOriginAsk((tipo) => {
+          dataOriginChoice = tipo
+          renderDataFiles()
+        }))
+        return
+      }
+      originHost.replaceChildren(dataOriginBar(origem, {
+        onChoose: (tipo) => { dataOriginChoice = tipo; renderDataFiles() }
+      }))
+      treeHost.innerHTML = `<div class="db-tree-empty">Procurando arquivos de dados…</div>`
+      try {
+        const tree = await loadDataFileTree(origem)
         treeHost.replaceChildren(
           createDbTree({
             tree,
@@ -519,11 +635,12 @@ export function renderProjectDetailView({ project, onBack }) {
             }
           })
         )
-      })
-      .catch((err) => {
+      } catch (err) {
         console.error('projects:scanDataFiles failed', err)
         treeHost.innerHTML = `<div class="db-tree-empty">Falha ao buscar arquivos de dados: ${escapeHtml(err.message)}</div>`
-      })
+      }
+    }
+    renderDataFiles()
 
     return {
       element: wrap,
@@ -532,12 +649,13 @@ export function renderProjectDetailView({ project, onBack }) {
   }
 
   // ---- Shared: discover this project's data files once, cached --------
-  let dataFileTreePromise = null
-  function loadDataFileTree() {
-    if (!dataFileTreePromise) {
-      dataFileTreePromise = window.api.projects.scanDataFiles(project.id)
+  const dataFileTreeByOrigin = new Map()
+  function loadDataFileTree(origem) {
+    const chave = origem.caminho
+    if (!dataFileTreeByOrigin.has(chave)) {
+      dataFileTreeByOrigin.set(chave, window.api.projects.scanDataFiles(chave))
     }
-    return dataFileTreePromise
+    return dataFileTreeByOrigin.get(chave)
   }
 
   function collectPathsByKind(node, kind, out = []) {
@@ -564,36 +682,51 @@ export function renderProjectDetailView({ project, onBack }) {
 
     let sqliteOpenPaths = []
     let viewElement = null
+    const originHost = document.createElement('div')
+    wrap.insertBefore(originHost, viewHost)
 
-    loadDataFileTree()
-      .then((tree) => {
+    function closeSqlitePaths(paths) {
+      for (const path of paths) {
+        window.api.sqlite.listOpen()
+          .then((open) => {
+            const match = open.find((d) => d.path === path)
+            if (match) return window.api.sqlite.close(match.id)
+          })
+          .catch((err) => console.error('sqlite:close failed', err))
+      }
+    }
+
+    async function loadSqlite() {
+      // Trocar de origem fecha os bancos da origem anterior: handle
+      // de produção não fica aberto escondido atrás do de dev.
+      closeSqlitePaths(sqliteOpenPaths)
+      sqliteOpenPaths = []
+      const origem = await effectiveDataOrigin()
+      if (origem.precisaEscolher) {
+        viewHost.replaceChildren(dataOriginAsk((tipo) => { dataOriginChoice = tipo; loadSqlite() }))
+        return
+      }
+      originHost.replaceChildren(dataOriginBar(origem, {
+        onChoose: (tipo) => { dataOriginChoice = tipo; loadSqlite() }
+      }))
+      const tree = await loadDataFileTree(origem)
+      {
         sqliteOpenPaths = collectPathsByKind(tree, 'sqlite')
         if (sqliteOpenPaths.length === 0) {
-          hintHost.textContent = 'Nenhum arquivo .db, .sqlite ou .sqlite3 encontrado neste projeto.'
+          hintHost.textContent = 'Nenhum arquivo .db, .sqlite ou .sqlite3 encontrado nesta origem.'
         }
         viewElement = renderSqliteView({ initialPaths: sqliteOpenPaths })
-        viewHost.appendChild(viewElement)
-      })
-      .catch((err) => {
-        console.error('projects:scanDataFiles failed', err)
-        hintHost.textContent = `Falha ao buscar bancos de dados: ${err.message}`
-      })
+        viewHost.replaceChildren(viewElement)
+      }
+    }
+    loadSqlite().catch((err) => {
+      console.error('projects:scanDataFiles failed', err)
+      hintHost.textContent = `Falha ao buscar bancos de dados: ${err.message}`
+    })
 
     return {
       element: wrap,
-      dispose: () => {
-        // Close every db this tab opened on the project's behalf so no
-        // handle leaks past leaving the tab/project.
-        for (const path of sqliteOpenPaths) {
-          window.api.sqlite
-            .listOpen()
-            .then((open) => {
-              const match = open.find((d) => d.path === path)
-              if (match) return window.api.sqlite.close(match.id)
-            })
-            .catch((err) => console.error('sqlite:close failed', err))
-        }
-      }
+      dispose: () => closeSqlitePaths(sqliteOpenPaths)
     }
   }
 
@@ -609,15 +742,26 @@ export function renderProjectDetailView({ project, onBack }) {
     pickerHost.style.marginBottom = 'var(--space-3)'
     wrap.appendChild(pickerHost)
 
+    const originHost = document.createElement('div')
+    wrap.appendChild(originHost)
     const viewHost = document.createElement('div')
     wrap.appendChild(viewHost)
 
-    loadDataFileTree()
-      .then((tree) => {
+    async function loadJson() {
+      const origem = await effectiveDataOrigin()
+      if (origem.precisaEscolher) {
+        viewHost.replaceChildren(dataOriginAsk((tipo) => { dataOriginChoice = tipo; loadJson() }))
+        return
+      }
+      originHost.replaceChildren(dataOriginBar(origem, {
+        onChoose: (tipo) => { dataOriginChoice = tipo; loadJson() }
+      }))
+      const tree = await loadDataFileTree(origem)
+      {
         const jsonPaths = collectPathsByKind(tree, 'json')
         if (jsonPaths.length === 0) {
-          hintHost.textContent = 'Nenhum arquivo .json encontrado neste projeto.'
-          viewHost.appendChild(renderJsonView())
+          hintHost.textContent = 'Nenhum arquivo .json encontrado nesta origem.'
+          viewHost.replaceChildren(renderJsonView())
           return
         }
 
@@ -643,16 +787,17 @@ export function renderProjectDetailView({ project, onBack }) {
           })
           list.appendChild(item)
         }
-        pickerHost.appendChild(list)
+        pickerHost.replaceChildren(list)
 
         // Auto-open the first discovered file so the tab is immediately useful.
-        viewHost.appendChild(renderJsonView({ openPath: jsonPaths[0] }))
-      })
-      .catch((err) => {
-        console.error('projects:scanDataFiles failed', err)
-        hintHost.textContent = `Falha ao buscar arquivos JSON: ${err.message}`
-        viewHost.appendChild(renderJsonView())
-      })
+        viewHost.replaceChildren(renderJsonView({ openPath: jsonPaths[0] }))
+      }
+    }
+    loadJson().catch((err) => {
+      console.error('projects:scanDataFiles failed', err)
+      hintHost.textContent = `Falha ao buscar arquivos JSON: ${err.message}`
+      viewHost.replaceChildren(renderJsonView())
+    })
 
     return { element: wrap }
   }
