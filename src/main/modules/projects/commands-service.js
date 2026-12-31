@@ -13,6 +13,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../../core/db.js'
+import { parseArgsJson, parseEnvJson } from '../../core/json-fields.js'
 
 function rowToCommand(row) {
   if (!row) return null
@@ -23,9 +24,9 @@ function rowToCommand(row) {
     source: row.source,
     scriptName: row.script_name,
     command: row.command,
-    args: JSON.parse(row.args),
+    args: parseArgsJson(row.args),
     cwd: row.cwd,
-    env: JSON.parse(row.env),
+    env: parseEnvJson(row.env),
     enabled: Boolean(row.enabled),
     healthUrl: row.health_url ?? null,
     createdAt: row.created_at,
@@ -214,9 +215,9 @@ export async function updateCommand(id, patch) {
   const next = {
     label: patch.label !== undefined ? patch.label : current.label,
     command: patch.command !== undefined ? patch.command : current.command,
-    args: patch.args !== undefined ? patch.args : JSON.parse(current.args),
+    args: patch.args !== undefined ? patch.args : parseArgsJson(current.args),
     cwd: patch.cwd !== undefined ? patch.cwd : current.cwd,
-    env: patch.env !== undefined ? patch.env : JSON.parse(current.env),
+    env: patch.env !== undefined ? patch.env : parseEnvJson(current.env),
     healthUrl: patch.healthUrl !== undefined ? patch.healthUrl : current.health_url
   }
 

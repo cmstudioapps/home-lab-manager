@@ -64,6 +64,15 @@ const pendingRequests = new Map()
 let requestCounter = 0
 let tickCount = 0
 
+// Amostra mais velha que isto não autoriza encerrar nada: se o
+// sampler parou (ou o projeto parou e a amostra ficou), o RSS
+// guardado é passado, não pressão atual.
+const STALE_SAMPLE_MS = 15000
+
+// evaluateTick é async (mem probe + stop): sem esta guarda, um tick
+// lento sobrepunha o próximo e os dois podiam agir no mesmo projeto.
+let evaluating = false
+
 export function onEvent(fn) {
   listeners.push(fn)
   return () => {
@@ -158,6 +167,8 @@ function getAutoManageCandidates(getLatestByProject) {
     const settings = allSettings.get(projectId)
     if (!settings || !settings.autoManage) continue // opt-in only — hard filter first
     if (sample.rssBytes == null) continue // can't evaluate a project we have no real reading for
+    const sampleAt = Date.parse(sample.at)
+    if (!Number.isFinite(sampleAt) || Date.now() - sampleAt > STALE_SAMPLE_MS) continue // stale: não age sobre passado
     candidates.push({ projectId, rssBytes: sample.rssBytes, settings })
   }
   return candidates
@@ -295,6 +306,16 @@ export function getPendingRequests() {
  * @param {() => Array<{ projectId: number, sample: object }>} getLatestByProject
  */
 async function evaluateTick(getLatestByProject) {
+  if (evaluating) return
+  evaluating = true
+  try {
+    await evaluateTickInner(getLatestByProject)
+  } finally {
+    evaluating = false
+  }
+}
+
+async function evaluateTickInner(getLatestByProject) {
   tickCount += 1
   tickCooldowns()
 

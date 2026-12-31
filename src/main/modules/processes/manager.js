@@ -91,7 +91,18 @@ function scheduleWatchdogRestart(commandId) {
     w.timer = null
     // Re-check intent at fire time: Parar pressed during the backoff
     // (even on an already-exited entry) cancels the resurrection.
-    if (!quitting && !stoppedByUser.has(commandId)) start(commandId, { fromWatchdog: true })
+    if (quitting || stoppedByUser.has(commandId)) return
+    try {
+      start(commandId, { fromWatchdog: true })
+    } catch (err) {
+      // start() lança síncrono (comando apagado, produção sem deploy
+      // aplicado, cwd sumiu): sem este catch o erro escapava do timer
+      // e derrubava o main. Conta como tentativa e segue o backoff
+      // até desistir, igual a um crash.
+      console.error(`processes: watchdog restart failed for command ${commandId}`, err)
+      emit({ type: 'watchdog', commandId, state: 'error', attempt: w.attempts, error: err.message })
+      scheduleWatchdogRestart(commandId)
+    }
   }, delayMs)
 }
 
@@ -212,7 +223,7 @@ export function start(commandId, { fromWatchdog = false } = {}) {
     watchdogState(commandId).attempts = 0
   }
   const existing = registry.get(commandId)
-  if (existing && existing.status === 'running') {
+  if (existing && (existing.status === 'running' || existing.status === 'starting')) {
     return status(commandId)
   }
 
@@ -265,24 +276,31 @@ export function start(commandId, { fromWatchdog = false } = {}) {
   if (w.stableTimer) clearTimeout(w.stableTimer)
   w.stableTimer = setTimeout(() => { w.attempts = 0 }, WATCHDOG_STABLE_MS)
 
-  child.stdout.on('data', (chunk) => {
+  child.stdout?.on('data', (chunk) => {
     const text = chunk.toString('utf-8')
     pushOutput(entry, 'stdout', text)
     emit({ type: 'output', commandId, stream: 'stdout', chunk: text })
   })
 
-  child.stderr.on('data', (chunk) => {
+  child.stderr?.on('data', (chunk) => {
     const text = chunk.toString('utf-8')
     pushOutput(entry, 'stderr', text)
     emit({ type: 'output', commandId, stream: 'stderr', chunk: text })
   })
 
-  child.on('error', (err) => {
-    entry.status = 'error'
-    emit({ type: 'status', commandId, status: 'error', error: err.message })
-  })
-
-  child.on('exit', (code, signal) => {
+  // Um único finalize idempotente pros três jeitos de um filho acabar:
+  //  - 'exit': caminho normal.
+  //  - 'error' sem pid: o spawn falhou (ENOENT, cwd sumiu) — o Node
+  //    NÃO emite 'exit' nesse caso, só 'error' e depois 'close'.
+  //    Sem tratar, a entry ficava 'running' pra sempre, o watchdog
+  //    nunca disparava e um stop() esperando 'exit' nunca resolvia.
+  //  - 'close' sem 'exit' prévio: rede de segurança pro mesmo caso.
+  // 'error' COM pid (ex.: falha ao matar) não finaliza: o processo
+  // pode seguir vivo e o 'exit'/'close' dele ainda vem.
+  let settled = false
+  const finalize = (code, signal, spawnError = null) => {
+    if (settled) return
+    settled = true
     if (entry.killTimer) {
       clearTimeout(entry.killTimer)
       entry.killTimer = null
@@ -291,7 +309,7 @@ export function start(commandId, { fromWatchdog = false } = {}) {
     // about the current process and must not schedule a restart.
     const isCurrent = registry.get(commandId) === entry
     const unexpected = isCurrent && !entry.stopRequested && !stoppedByUser.has(commandId)
-    entry.status = 'exited'
+    entry.status = spawnError ? 'error' : 'exited'
     entry.exitCode = code
     entry.signal = signal
     entry.unexpectedExit = unexpected
@@ -305,14 +323,30 @@ export function start(commandId, { fromWatchdog = false } = {}) {
       commandId,
       exitCode: code,
       signal,
-      unexpectedExit: unexpected
+      unexpectedExit: unexpected,
+      ...(spawnError ? { error: spawnError.message } : {})
     })
-    emit({ type: 'status', commandId, status: 'exited', exitCode: code, signal, unexpectedExit: unexpected })
+    emit({
+      type: 'status',
+      commandId,
+      status: entry.status,
+      exitCode: code,
+      signal,
+      unexpectedExit: unexpected,
+      ...(spawnError ? { error: spawnError.message } : {})
+    })
     // Clean exit (code 0, no signal) is a finished task, not a crash:
-    // never resurrect it. Crashes/signals still get the watchdog.
-    if (unexpected && (code !== 0 || signal)) scheduleWatchdogRestart(commandId)
-  })
+    // never resurrect it. Crashes/signals/spawn failures still get
+    // the watchdog.
+    if (unexpected && (spawnError || code !== 0 || signal)) scheduleWatchdogRestart(commandId)
+  }
 
+  child.on('error', (err) => {
+    if (!child.pid) finalize(null, null, err)
+    else console.error(`processes: child error for command ${commandId}`, err)
+  })
+  child.on('exit', (code, signal) => finalize(code, signal))
+  child.on('close', (code, signal) => finalize(code, signal))
   return status(commandId)
 }
 
@@ -357,11 +391,31 @@ export function stop(commandId) {
       return
     }
 
-    child.once('exit', () => resolve(status(commandId)))
+    // 'exit' nem sempre vem (spawn que falhou só emite error/close):
+    // qualquer um dos três encerra a espera. Os handlers de finalize
+    // foram registrados no start(), antes destes, então o status já
+    // está atualizado quando o resolve roda.
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      resolve(status(commandId))
+    }
+    child.once('exit', finish)
+    child.once('close', finish)
+    child.once('error', finish)
 
-    killGroup(pid, 'SIGTERM')
+    try {
+      killGroup(pid, 'SIGTERM')
+    } catch (err) {
+      console.error(`processes: SIGTERM failed for command ${commandId}`, err)
+    }
     entry.killTimer = setTimeout(() => {
-      killGroup(pid, 'SIGKILL')
+      try {
+        killGroup(pid, 'SIGKILL')
+      } catch (err) {
+        console.error(`processes: SIGKILL failed for command ${commandId}`, err)
+      }
     }, STOP_GRACE_MS)
   })
 }

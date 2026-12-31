@@ -511,6 +511,18 @@ export function getDailyReports(projectId, range = {}) {
 // Poll loop
 // ---------------------------------------------------------------------
 
+/**
+ * Tira de latestByProject todo projeto que não está rodando neste
+ * tick. Sem isto a última amostra de um projeto parado ficava
+ * "atual" pra sempre e o governor podia agir sobre RSS do passado.
+ * O histórico (historyByProject) fica — ele é passado assumido.
+ */
+function pruneStaleLatest(runningProjectIds) {
+  for (const projectId of latestByProject.keys()) {
+    if (!runningProjectIds.has(projectId)) latestByProject.delete(projectId)
+  }
+}
+
 async function pollOnce() {
   if (polling) return
   polling = true
@@ -523,6 +535,7 @@ async function pollOnce() {
       // Non-Linux: never crash, just report null for everything running.
       const running = processManager.listStatuses().filter((s) => s.status === 'running')
       const projectIds = new Set(running.map((s) => resolveProjectIdForCommand(s.commandId)).filter((id) => id != null))
+      pruneStaleLatest(projectIds)
       for (const projectId of projectIds) {
         emitProjectSample(projectId, null, null, nowIso)
       }
@@ -531,7 +544,9 @@ async function pollOnce() {
 
     const running = processManager.listStatuses().filter((s) => s.status === 'running' && s.pid)
     if (running.length === 0) {
-      polling = false
+      // Nada rodando: nenhuma amostra "atual" pode sobrar — o
+      // governor lia o RSS velho de projeto já parado.
+      latestByProject.clear()
       return
     }
 
@@ -583,6 +598,8 @@ async function pollOnce() {
       acc.uptimeDeltaSeconds += uptimeDeltaSeconds
       perProject.set(projectId, acc)
     }
+
+    pruneStaleLatest(new Set(perProject.keys()))
 
     for (const [projectId, acc] of perProject) {
       const rssBytes = acc.hasRss ? acc.rssBytes : null

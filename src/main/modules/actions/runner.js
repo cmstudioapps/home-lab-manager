@@ -134,7 +134,7 @@ function homeFallback() {
  */
 export function run(actionId) {
   const existing = registry.get(actionId)
-  if (existing && existing.status === 'running') {
+  if (existing && (existing.status === 'running' || existing.status === 'starting')) {
     return status(actionId)
   }
 
@@ -184,29 +184,30 @@ export function run(actionId) {
   entry.status = 'running'
   emit({ type: 'status', actionId, status: 'running', pid: child.pid, startedAt: entry.startedAt })
 
-  child.stdout.on('data', (chunk) => {
+  child.stdout?.on('data', (chunk) => {
     const text = chunk.toString('utf-8')
     pushOutput(entry, 'stdout', text)
     emit({ type: 'output', actionId, stream: 'stdout', chunk: text })
   })
 
-  child.stderr.on('data', (chunk) => {
+  child.stderr?.on('data', (chunk) => {
     const text = chunk.toString('utf-8')
     pushOutput(entry, 'stderr', text)
     emit({ type: 'output', actionId, stream: 'stderr', chunk: text })
   })
 
-  child.on('error', (err) => {
-    entry.status = 'error'
-    emit({ type: 'status', actionId, status: 'error', error: err.message })
-  })
-
-  child.on('exit', (code, signal) => {
+  // Mesmo finalize idempotente de processes/manager.js: spawn que
+  // falha (ENOENT) emite 'error'+'close', nunca 'exit' — sem tratar,
+  // a action ficava 'running' pra sempre e stop() nunca resolvia.
+  let settled = false
+  const finalize = (code, signal, spawnError = null) => {
+    if (settled) return
+    settled = true
     if (entry.killTimer) {
       clearTimeout(entry.killTimer)
       entry.killTimer = null
     }
-    entry.status = 'exited'
+    entry.status = spawnError ? 'error' : 'exited'
     entry.exitCode = code
     entry.signal = signal
     entry.child = null
@@ -215,11 +216,25 @@ export function run(actionId) {
       actionId,
       exitCode: code,
       signal,
-      success: code === 0
+      success: !spawnError && code === 0,
+      ...(spawnError ? { error: spawnError.message } : {})
     })
-    emit({ type: 'status', actionId, status: 'exited', exitCode: code, signal })
-  })
+    emit({
+      type: 'status',
+      actionId,
+      status: entry.status,
+      exitCode: code,
+      signal,
+      ...(spawnError ? { error: spawnError.message } : {})
+    })
+  }
 
+  child.on('error', (err) => {
+    if (!child.pid) finalize(null, null, err)
+    else console.error(`actions: child error for action ${actionId}`, err)
+  })
+  child.on('exit', (code, signal) => finalize(code, signal))
+  child.on('close', (code, signal) => finalize(code, signal))
   return status(actionId)
 }
 
@@ -259,11 +274,27 @@ export function stop(actionId) {
       return
     }
 
-    child.once('exit', () => resolve(status(actionId)))
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      resolve(status(actionId))
+    }
+    child.once('exit', finish)
+    child.once('close', finish)
+    child.once('error', finish)
 
-    killGroup(pid, 'SIGTERM')
+    try {
+      killGroup(pid, 'SIGTERM')
+    } catch (err) {
+      console.error(`actions: SIGTERM failed for action ${actionId}`, err)
+    }
     entry.killTimer = setTimeout(() => {
-      killGroup(pid, 'SIGKILL')
+      try {
+        killGroup(pid, 'SIGKILL')
+      } catch (err) {
+        console.error(`actions: SIGKILL failed for action ${actionId}`, err)
+      }
     }, STOP_GRACE_MS)
   })
 }

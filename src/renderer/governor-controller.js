@@ -73,6 +73,9 @@ const openRequestModals = new Map()
 function closeModalsForProject(projectId) {
   for (const [requestId, modal] of openRequestModals) {
     if (modal.projectId === projectId) {
+      // Já foi encerrado: fechar aqui NÃO é negar (o pedido nem
+      // existe mais no main) — marca resolvido antes de fechar.
+      modal.markSettled?.()
       modal.close()
       openRequestModals.delete(requestId)
     }
@@ -107,20 +110,38 @@ async function showAskDialog(request) {
   actions.appendChild(stopBtn)
   body.appendChild(actions)
 
+  // Fechar o modal sem clicar (X, Esc, clique fora) = negar. Sem
+  // isto o pedido ficava pendente no main pra sempre: sem cooldown
+  // de negação e bloqueando qualquer pedido novo pro projeto.
+  let settled = false
   const modal = createModal({
     title: 'Gerenciamento de RAM',
-    onClose: () => openRequestModals.delete(request.requestId),
+    onClose: () => {
+      openRequestModals.delete(request.requestId)
+      if (!settled) {
+        settled = true
+        window.api.projmon.governorRespond(request.requestId, false).catch((err) => {
+          console.error('projmon:governorRespond (fechar = negar) failed', err)
+        })
+      }
+    },
     children: [body]
   })
   modal.projectId = request.projectId
+  modal.markSettled = () => { settled = true }
 
   async function respond(approve) {
+    if (settled) return
+    settled = true
     stopBtn.disabled = true
     keepBtn.disabled = true
     try {
       await window.api.projmon.governorRespond(request.requestId, approve)
     } catch (err) {
       console.error('projmon:governorRespond failed', err)
+      // A resposta pode não ter chegado: desmarca pra o fechamento
+      // tentar negar — se o main já resolveu, a negação só falha.
+      settled = false
     }
     modal.close()
   }

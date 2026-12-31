@@ -54,8 +54,13 @@ function sanitizeAutomationInput(input, { partial = false } = {}) {
     if (input.intervalMinutes === undefined || input.intervalMinutes === null) {
       out.intervalMinutes = null
     } else {
-      if (typeof input.intervalMinutes !== 'number' || !Number.isInteger(input.intervalMinutes)) {
-        throw new Error('intervalMinutes must be an integer')
+      if (
+        typeof input.intervalMinutes !== 'number' ||
+        !Number.isInteger(input.intervalMinutes) ||
+        input.intervalMinutes <= 0 ||
+        input.intervalMinutes > automationsService.MAX_INTERVAL_MINUTES
+      ) {
+        throw new Error(`intervalMinutes must be an integer between 1 and ${automationsService.MAX_INTERVAL_MINUTES}`)
       }
       out.intervalMinutes = input.intervalMinutes
     }

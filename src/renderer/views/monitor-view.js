@@ -313,6 +313,7 @@ export function renderMonitorView() {
   // ---- Wire up live subscription + initial seed ----------------------
   let unsubscribeSample = () => {}
   let unsubscribeTheme = () => {}
+  let disposed = false
 
   async function bootstrap() {
     try {
@@ -327,12 +328,20 @@ export function renderMonitorView() {
       console.error('metrics:getHistory/getLatest failed', err)
     }
 
+    // Saiu do Monitor enquanto o bootstrap ainda esperava: não liga
+    // o coletor depois do teardown já ter parado ele.
+    if (disposed) return
+
     try {
       await window.api.metrics.start()
     } catch (err) {
       console.error('metrics:start failed', err)
     }
 
+    if (disposed) {
+      window.api.metrics.stop().catch(() => {})
+      return
+    }
     unsubscribeSample = window.api.metrics.onSample((sample) => ingestSample(sample))
   }
 
@@ -353,8 +362,13 @@ export function renderMonitorView() {
   const teardownObserver = new MutationObserver(() => {
     if (document.body.contains(section)) return
     teardownObserver.disconnect()
+    disposed = true
     unsubscribeSample()
     unsubscribeTheme()
+    // O coletor de métricas só serve a esta tela: sair do Monitor
+    // para a amostragem (systeminformation a cada 2s) em vez de
+    // deixar rodando pelo resto da sessão.
+    window.api.metrics.stop().catch((err) => console.error('metrics:stop failed', err))
       if (urlMonitors.__dispose) urlMonitors.__dispose()
     cpuChart.destroy()
     ramChart.destroy()

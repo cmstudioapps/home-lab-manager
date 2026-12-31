@@ -159,11 +159,26 @@ function armDaily(automation) {
  * Arms a repeating interval timer (every `intervalMinutes` minutes).
  * @param {object} automation
  */
+const MAX_TIMER_MS = 2147483647 // 2^31 - 1: acima disso o Node corta pra 1ms
+
 function armInterval(automation) {
-  const handle = setInterval(() => {
-    dispatch(automation, 'schedule')
-  }, automation.intervalMinutes * 60 * 1000)
-  timers.set(automation.id, handle)
+  // Linhas antigas podem ter intervalMinutes acima do teto atual;
+  // clampa em vez de disparar em loop por overflow do timer.
+  const minutes = Math.min(automation.intervalMinutes, automationsService.MAX_INTERVAL_MINUTES)
+  const intervalMs = minutes * 60 * 1000
+  let deadline = Date.now() + intervalMs
+  const scheduleChunk = () => {
+    const remaining = deadline - Date.now()
+    const handle = setTimeout(() => {
+      if (Date.now() >= deadline) {
+        deadline = Date.now() + intervalMs
+        dispatch(automation, 'schedule')
+      }
+      scheduleChunk()
+    }, Math.min(Math.max(remaining, 0), MAX_TIMER_MS))
+    timers.set(automation.id, handle)
+  }
+  scheduleChunk()
 }
 
 /**

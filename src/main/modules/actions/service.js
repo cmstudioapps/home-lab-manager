@@ -14,6 +14,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../../core/db.js'
+import { parseArgsJson, parseEnvJson } from '../../core/json-fields.js'
 
 function rowToAction(row) {
   if (!row) return null
@@ -24,9 +25,9 @@ function rowToAction(row) {
     icon: row.icon,
     description: row.description,
     command: row.command,
-    args: JSON.parse(row.args),
+    args: parseArgsJson(row.args),
     cwd: row.cwd,
-    env: JSON.parse(row.env),
+    env: parseEnvJson(row.env),
     confirm: Boolean(row.confirm),
     showOutput: Boolean(row.show_output),
     sortOrder: row.sort_order,
@@ -184,9 +185,9 @@ export async function updateAction(id, patch) {
     icon: patch.icon !== undefined ? patch.icon : current.icon,
     description: patch.description !== undefined ? patch.description : current.description,
     command: patch.command !== undefined ? patch.command : current.command,
-    args: patch.args !== undefined ? patch.args : JSON.parse(current.args),
+    args: patch.args !== undefined ? patch.args : parseArgsJson(current.args),
     cwd: patch.cwd !== undefined ? patch.cwd : current.cwd,
-    env: patch.env !== undefined ? patch.env : JSON.parse(current.env),
+    env: patch.env !== undefined ? patch.env : parseEnvJson(current.env),
     confirm: patch.confirm !== undefined ? patch.confirm : Boolean(current.confirm),
     showOutput: patch.showOutput !== undefined ? patch.showOutput : Boolean(current.show_output),
     sortOrder: patch.sortOrder !== undefined ? patch.sortOrder : current.sort_order

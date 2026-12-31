@@ -14,6 +14,7 @@
 // crashing (see scheduler.js#resolveTarget).
 
 import { getDb } from '../../core/db.js'
+import { parseArgsJson } from '../../core/json-fields.js'
 import * as commandsService from '../projects/commands-service.js'
 import * as actionsService from '../actions/service.js'
 
@@ -62,9 +63,11 @@ function assertTargetType(value) {
   return value
 }
 
+export const MAX_INTERVAL_MINUTES = 43200 // 30 dias
+
 function assertIntervalMinutes(value) {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-    throw new Error('intervalMinutes must be a positive integer')
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0 || value > MAX_INTERVAL_MINUTES) {
+    throw new Error(`intervalMinutes must be an integer between 1 and ${MAX_INTERVAL_MINUTES}`)
   }
   return value
 }
@@ -147,7 +150,7 @@ export function listTargets() {
       targetType: 'command',
       targetId: row.id,
       label: row.label,
-      summary: `${row.command} ${JSON.parse(row.args).join(' ')}`.trim(),
+      summary: `${row.command} ${parseArgsJson(row.args).join(' ')}`.trim(),
       projectId: row.project_id,
       projectName: row.project_name
     }))
@@ -164,7 +167,7 @@ export function listTargets() {
       targetType: 'action',
       targetId: row.id,
       label: row.name,
-      summary: `${row.command} ${JSON.parse(row.args).join(' ')}`.trim(),
+      summary: `${row.command} ${parseArgsJson(row.args).join(' ')}`.trim(),
       projectId: row.project_id,
       projectName: row.project_name ?? null
     }))

@@ -39,6 +39,15 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { getDb } from '../../core/db.js'
+import {
+  COPY_FILTER_VERSION,
+  buildCopyFilter,
+  isDataFileExcluded,
+  isInside,
+  isValidSnapshotId
+} from './filter.js'
+
+export { COPY_FILTER_VERSION, buildCopyFilter, isInside } from './filter.js'
 
 // ---------------------------------------------------------------------
 // Paths
@@ -145,8 +154,12 @@ export async function listHistory(projectId) {
   const metas = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
+    // O id que vale é o nome da pasta no disco, validado: um meta.json
+    // adulterado com id "../../x" não pode virar caminho de rename/rm
+    // no rollback/prune. Pasta com nome fora do formato nem entra.
+    if (!isValidSnapshotId(entry.name)) continue
     const meta = readMetaSync(path.join(historyEntryDir(projectId, entry.name), 'meta.json'))
-    metas.push(meta || { id: entry.name, deployedAt: null, hasProductionDb: false })
+    metas.push({ ...(meta || { deployedAt: null, hasProductionDb: false }), id: entry.name })
   }
   return metas.sort((a, b) => String(b.id).localeCompare(String(a.id)))
 }
@@ -154,6 +167,9 @@ export async function listHistory(projectId) {
 async function pruneHistory(projectId) {
   const metas = await listHistory(projectId)
   for (const meta of metas.slice(HISTORY_LIMIT)) {
+    // Defesa em profundidade: nunca rm -rf num caminho montado com id
+    // fora do formato que nós mesmos geramos.
+    if (!isValidSnapshotId(meta.id)) continue
     await fs.rm(historyEntryDir(projectId, meta.id), { recursive: true, force: true })
   }
 }
@@ -170,6 +186,9 @@ async function archiveCurrent(projectId) {
     deployedAt: null,
     hasProductionDb: false
   }
+  // meta.id fora do formato (adulterado/corrompido) nunca vira caminho
+  // de rm/rename: arquiva com um id novo gerado aqui.
+  if (!isValidSnapshotId(meta.id)) meta.id = newSnapshotId()
   const entryDir = historyEntryDir(projectId, meta.id)
   await fs.rm(entryDir, { recursive: true, force: true })
   await fs.mkdir(entryDir, { recursive: true })
@@ -196,6 +215,21 @@ function assertNotRunning(listProjectCommandStatuses, projectId, action) {
   }
 }
 
+// Um deploy/rollback por projeto de cada vez: dois cliques (ou clique
+// + automação) concorrentes disputariam o mesmo _tmp/current/history
+// e um arquivaria o snapshot que o outro acabou de trocar. A fila é
+// por projeto — projetos diferentes continuam em paralelo.
+const deployLocks = new Map()
+
+function withProjectDeployLock(projectId, fn) {
+  const previous = deployLocks.get(projectId) || Promise.resolve()
+  const run = previous.then(fn, fn)
+  // A fila guarda uma promessa que nunca rejeita, pra um deploy que
+  // falhou não travar os próximos.
+  deployLocks.set(projectId, run.then(() => {}, () => {}))
+  return run
+}
+
 /**
  * Rolls back to a previous snapshot (the newest in history when no
  * snapshotId is given): current goes to history first (reversible),
@@ -203,7 +237,11 @@ function assertNotRunning(listProjectCommandStatuses, projectId, action) {
  * deploy uses. Code and its designated-db snapshot travel together.
  * Refused while commands run, exactly like deploy.
  */
-export async function rollback(projectId, snapshotId, { listProjectCommandStatuses }) {
+export function rollback(projectId, snapshotId, deps) {
+  return withProjectDeployLock(projectId, () => rollbackLocked(projectId, snapshotId, deps))
+}
+
+async function rollbackLocked(projectId, snapshotId, { listProjectCommandStatuses }) {
   assertNotRunning(listProjectCommandStatuses, projectId, 'voltar no tempo')
   const history = await listHistory(projectId)
   if (history.length === 0) {
@@ -211,7 +249,7 @@ export async function rollback(projectId, snapshotId, { listProjectCommandStatus
   }
   const target = snapshotId ? history.find((m) => m.id === snapshotId) : history[0]
   if (!target) throw new Error('Versão anterior não encontrada.')
-  if (!/^[0-9A-Za-z-]+$/.test(target.id)) throw new Error('Versão anterior inválida.')
+  if (!isValidSnapshotId(target.id)) throw new Error('Versão anterior inválida.')
 
   const entryDir = historyEntryDir(projectId, target.id)
   const targetSnapshot = path.join(entryDir, 'snapshot')
@@ -329,13 +367,11 @@ export function addExtraFolder(projectId, sourcePath) {
     throw new Error(`Pasta não encontrada: ${resolved}`)
   }
   if (!stat.isDirectory()) throw new Error(`Não é uma pasta: ${resolved}`)
-  const relToProject = path.relative(directory, resolved)
-  if (relToProject === '') throw new Error('Essa é a própria pasta do projeto, ela já vai na cópia.')
-  if (!relToProject.startsWith('..') && !path.isAbsolute(relToProject)) {
+  if (path.resolve(directory) === resolved) throw new Error('Essa é a própria pasta do projeto, ela já vai na cópia.')
+  if (isInside(directory, resolved)) {
     throw new Error('Essa pasta fica dentro do projeto, ela já vai junto na cópia isolada.')
   }
-  const relProjectToExtra = path.relative(resolved, directory)
-  if (!relProjectToExtra.startsWith('..') && !path.isAbsolute(relProjectToExtra)) {
+  if (isInside(resolved, directory, { allowEqual: true })) {
     throw new Error('Essa pasta contém o projeto inteiro. Adicione a pasta irmã específica (ex.: siteweb).')
   }
   const db = getDb()
@@ -441,8 +477,7 @@ export function setProductionDbSource(projectId, dbPath) {
 
   if (dbPath !== null) {
     const resolved = path.resolve(dbPath)
-    const relative = path.relative(directory, resolved)
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (!isInside(directory, resolved)) {
       throw new Error('O banco de dados precisa estar dentro da pasta do projeto')
     }
     const ext = path.extname(resolved).toLowerCase()
@@ -490,8 +525,10 @@ export function resolveEffectiveCwd({ projectId, projectDirectory, originalCwd, 
   const relative = path.relative(projectDirectory, liveCwd)
 
   // cwd lives outside the project tree entirely (unusual) — nothing to
-  // freeze there, so leave it pointed at the live path.
-  if (relative.startsWith('..') || path.isAbsolute(relative)) return liveCwd
+  // freeze there, so leave it pointed at the live path. isInside (not
+  // startsWith('..')) so a cwd in a `..foo/` folder inside the project
+  // still maps into the snapshot.
+  if (!isInside(projectDirectory, liveCwd, { allowEqual: true })) return liveCwd
 
   return path.join(snapshotDir, relative)
 }
@@ -611,6 +648,23 @@ export async function hasPendingChanges(projectId) {
   }
   const directory = getProjectDirectory(projectId)
   const settings = { ...getProjectDeploySettings(projectId), projectDirectory: directory, extraFolders: await resolveExtraFolders(projectId) }
+  // Trocar/limpar o banco designado (ou os opt-ins de JSON/SQLite)
+  // depois do último aplicar é pendência: o fingerprint ignora o
+  // banco designado de propósito, então sem comparar as settings
+  // gravadas no meta a troca passava despercebida e a produção
+  // seguia com o banco antigo.
+  const currentDbRel = settings.productionDbSourcePath
+    ? path.relative(directory, settings.productionDbSourcePath)
+    : null
+  const deployedSettings = meta?.deploySettings
+  const settingsChanged = deployedSettings
+    ? deployedSettings.productionDbRelativePath !== currentDbRel ||
+      Boolean(deployedSettings.deployIncludeJson) !== settings.deployIncludeJson ||
+      Boolean(deployedSettings.deployIncludeSqlite) !== settings.deployIncludeSqlite
+    : (meta?.productionDbRelativePath ?? null) !== currentDbRel
+  if (settingsChanged) {
+    return { deployed: true, pending: true, reason: 'deploy-settings-changed' }
+  }
   // Pasta extra adicionada/removida depois do último aplicar, ou
   // cópia da extra sumida do disco: pendente, pra reaplicar e a
   // isolada voltar a ser réplica do que o servidor enxerga.
@@ -626,125 +680,6 @@ export async function hasPendingChanges(projectId) {
   // Deploy antigo, sem baseline gravado: compara com o snapshot.
   const deployed = await fingerprint(currentSnapshotDir(projectId), settings)
   return { deployed: true, pending: live.digest !== deployed.digest }
-}
-
-/**
- * Version of the deploy copy filter, stamped into current-meta.json
- * on every deploy. v1 excluded JSON/SQLite data files everywhere,
- * including inside node_modules — dependencies lost files like
- * statuses/codes.json and the frozen copy crashed on require().
- * v2 only excludes data files outside node_modules.
- * v3: configuration JSON always travels too (see isConfigJson) —
- * v2 kept e.g. .cm-tunnel.json out, so the tunnel in production
- * started without its config. Snapshots made by an older filter
- * count as pending (see hasPendingChanges) so re-applying recopies
- * them complete.
- */
-export const COPY_FILTER_VERSION = 3
-
-const SQLITE_EXTENSIONS = ['.db', '.sqlite', '.sqlite3']
-const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
-
-/**
- * Configuration JSON is code, not project data: without it the frozen
- * copy cannot run as configured (tunnel, build, framework), so it
- * always travels even when JSON data files are not accepted.
- * Criterion (by base name, case-insensitive):
- *   - dotfile JSON (.*.json): hidden config by convention —
- *     .cm-tunnel.json, .eslintrc.json, .prettierrc.json, …
- *   - known config file names: package.json, package-lock.json,
- *     tsconfig.json, jsconfig.json, firebase.json, vercel.json,
- *     nest-cli.json, angular.json, composer.json, deno.json,
- *     app.json, eas.json, manifest.json, config.json
- *   - config patterns: tsconfig.*.json, jsconfig.*.json,
- *     *.config.json (babel.config.json, …), *rc.json (eslintrc.json)
- * Anything else ending in .json is treated as data and only travels
- * when the user accepted JSON for the project.
- */
-const CONFIG_JSON_NAMES = new Set([
-  'package.json',
-  'package-lock.json',
-  'tsconfig.json',
-  'jsconfig.json',
-  'firebase.json',
-  'vercel.json',
-  'nest-cli.json',
-  'angular.json',
-  'composer.json',
-  'deno.json',
-  'app.json',
-  'eas.json',
-  'manifest.json',
-  'config.json'
-])
-
-function isConfigJson(lowerName) {
-  if (!lowerName.endsWith('.json')) return false
-  if (lowerName.startsWith('.')) return true
-  if (CONFIG_JSON_NAMES.has(lowerName)) return true
-  if (/^(tsconfig|jsconfig)\..+\.json$/.test(lowerName)) return true
-  if (lowerName.endsWith('.config.json')) return true
-  if (lowerName.endsWith('rc.json')) return true
-  return false
-}
-
-/**
- * Is this file kept out of the deploy snapshot? Data files stay out
- * by default: JSON and SQLite only travel when the user explicitly
- * accepted that kind for this project. Shared by the copy filter and
- * the pending-changes fingerprint, so excluded files never make a
- * fresh deploy look "pending" forever.
- * @param {string} fileName - base name of the file
- * @param {{ deployIncludeJson: boolean, deployIncludeSqlite: boolean }} settings
- */
-function isDataFileExcluded(fileName, settings) {
-  const lower = fileName.toLowerCase()
-  if (!settings.deployIncludeJson && lower.endsWith('.json') && !isConfigJson(lower)) {
-    return true
-  }
-  if (!settings.deployIncludeSqlite) {
-    const base = SQLITE_SIDECAR_SUFFIXES.reduce(
-      (name, suffix) => (name.endsWith(suffix) ? name.slice(0, -suffix.length) : name),
-      lower
-    )
-    if (SQLITE_EXTENSIONS.some((ext) => base.endsWith(ext))) return true
-  }
-  return false
-}
-
-/**
- * Builds the `fs.cp` exclude filter: node_modules travels COMPLETE,
- * nothing is ever taken out of it (JSON, SQLite, .git — anything).
- * Outside node_modules: always skips `.git`; skips JSON data files
- * and SQLite databases unless the user accepted that kind for this
- * project (configuration JSON always travels, see isConfigJson);
- * when a production db is designated, also skips that file (and its
- * WAL/SHM sidecar files) so the generic folder copy doesn't race a
- * raw byte copy against the dedicated, WAL-safe `.backup()` step
- * below — the designated db travels only via that snapshot, never
- * via this generic copy, whatever the SQLite opt-in says.
- * @param {string} projectDirectory
- * @param {string|null} dbSourcePath
- * @param {{ deployIncludeJson: boolean, deployIncludeSqlite: boolean }} settings
- */
-export function buildCopyFilter(projectDirectory, dbSourcePath, settings) {
-  const excludedAbsolute = dbSourcePath
-    ? new Set([dbSourcePath, `${dbSourcePath}-wal`, `${dbSourcePath}-shm`, `${dbSourcePath}-journal`])
-    : null
-
-  return (src) => {
-    const relative = path.relative(projectDirectory, src)
-    const segments = relative.split(path.sep)
-    // node_modules vai COMPLETO, sempre (Caio, 2026-12-30): nada sai
-    // de dentro dele — JSON, SQLite, .git, o que for. É parte do
-    // pacote (ex.: statuses/codes.json), não dado do projeto. Vale
-    // pro projeto e pras pastas extras, que usam este mesmo filtro.
-    if (segments.includes('node_modules')) return true
-    if (segments.includes('.git')) return false
-    if (excludedAbsolute && excludedAbsolute.has(src)) return false
-    if (isDataFileExcluded(path.basename(src), settings)) return false
-    return true
-  }
 }
 
 /**
@@ -788,7 +723,11 @@ async function snapshotProductionDb(snapshotDir, projectDirectory, dbSourcePath)
  *   wireToProcessManager). The caller (handlers.js) already imports
  *   both commandsService and processManager normally.
  */
-export async function deploy(projectId, { listProjectCommandStatuses }) {
+export function deploy(projectId, deps) {
+  return withProjectDeployLock(projectId, () => deployLocked(projectId, deps))
+}
+
+async function deployLocked(projectId, { listProjectCommandStatuses }) {
   const directory = getProjectDirectory(projectId)
   // Extras efetivas detectadas na hora de aplicar: irmã referenciada
   // entra sozinha, sem clique prévio.
@@ -806,14 +745,24 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
     }
   }
 
+  // Fingerprint ANTES da cópia: ele é a baseline do "tem pendência?".
+  // Calculado depois, um arquivo editado DURANTE a cópia (que não
+  // entrou no snapshot) entraria na baseline e a pendência sumia —
+  // produção rodando código velho com a UI dizendo "aplicado".
+  // Antes, o pior caso é pendência falsa (reaplicar resolve).
+  const sourceFingerprint = await combinedFingerprint(directory, settings)
+
   const rootDir = projectDeployDir(projectId)
-  const tmpDir = path.join(rootDir, `_tmp-${Date.now()}`)
-  const tmpExtrasDir = path.join(rootDir, `_tmp-extras-${Date.now()}`)
+  const tmpSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const tmpDir = path.join(rootDir, `_tmp-${tmpSuffix}`)
+  const tmpExtrasDir = path.join(rootDir, `_tmp-extras-${tmpSuffix}`)
   const currentDir = currentSnapshotDir(projectId)
 
   await fs.mkdir(rootDir, { recursive: true })
-  await fs.rm(tmpDir, { recursive: true, force: true })
-  await fs.rm(tmpExtrasDir, { recursive: true, force: true })
+  // try/finally: qualquer falha daqui pra frente (cópia, snapshot do
+  // banco, swap) limpa os _tmp — antes, falha no banco deixava a
+  // cópia inteira abandonada em deployments/<id>/_tmp-* pra sempre.
+  // No sucesso os renames já consumiram os _tmp e o rm é no-op.
   try {
     await fs.cp(directory, tmpDir, {
       recursive: true,
@@ -827,51 +776,58 @@ export async function deploy(projectId, { listProjectCommandStatuses }) {
         filter: buildCopyFilter(extra.sourcePath, null, settings)
       })
     }
-  } catch (err) {
-    await fs.rm(tmpDir, { recursive: true, force: true })
-    await fs.rm(tmpExtrasDir, { recursive: true, force: true })
-    throw err
+
+    // Db snapshot goes into the NEW snapshot before the swap: if it
+    // fails, current stays untouched instead of new code without db.
+    if (productionDbSourcePath) {
+      await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
+    }
+
+    const meta = {
+      copyFilterVersion: COPY_FILTER_VERSION,
+      sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
+      id: newSnapshotId(),
+      deployedAt: new Date().toISOString(),
+      hasProductionDb: Boolean(productionDbSourcePath),
+      productionDbRelativePath: productionDbSourcePath
+        ? path.relative(directory, productionDbSourcePath)
+        : null,
+      // Settings que moldaram esta cópia: hasPendingChanges compara
+      // com as atuais — trocar o banco designado ou os opt-ins depois
+      // de aplicar conta como pendência.
+      deploySettings: {
+        productionDbRelativePath: productionDbSourcePath
+          ? path.relative(directory, productionDbSourcePath)
+          : null,
+        deployIncludeJson: settings.deployIncludeJson,
+        deployIncludeSqlite: settings.deployIncludeSqlite
+      },
+      extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath, origin: e.origin || 'manual' }))
+    }
+
+    // Atomic-ish swap: current (+ extras da versão antiga) -> history
+    // (kept for rollback, last HISTORY_LIMIT), new tmp -> current e
+    // cada extra nova vira irmã do snapshot: ../nome resolve igual.
+    await archiveCurrent(projectId)
+    await fs.rename(tmpDir, currentDir)
+    for (const extra of extras) {
+      await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
+      await fs.rename(path.join(tmpExtrasDir, extra.name), extraFolderDir(projectId, extra.name))
+    }
+    await writeMeta(currentMetaPath(projectId), meta)
+    await pruneHistory(projectId)
+
+    const db = getDb()
+    db.prepare(
+      `UPDATE projects SET last_deployed_at = @deployedAt,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+    ).run({ projectId, deployedAt: meta.deployedAt })
+
+    return getProjectDeploySettings(projectId)
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+    await fs.rm(tmpExtrasDir, { recursive: true, force: true }).catch(() => {})
   }
-
-  // Db snapshot goes into the NEW snapshot before the swap: if it
-  // fails, current stays untouched instead of new code without db.
-  if (productionDbSourcePath) {
-    await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
-  }
-
-  const sourceFingerprint = await combinedFingerprint(directory, settings)
-  const meta = {
-    copyFilterVersion: COPY_FILTER_VERSION,
-    sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
-    id: newSnapshotId(),
-    deployedAt: new Date().toISOString(),
-    hasProductionDb: Boolean(productionDbSourcePath),
-    productionDbRelativePath: productionDbSourcePath
-      ? path.relative(directory, productionDbSourcePath)
-      : null,
-    extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath, origin: e.origin || 'manual' }))
-  }
-
-  // Atomic-ish swap: current (+ extras da versão antiga) -> history
-  // (kept for rollback, last HISTORY_LIMIT), new tmp -> current e
-  // cada extra nova vira irmã do snapshot: ../nome resolve igual.
-  await archiveCurrent(projectId)
-  await fs.rename(tmpDir, currentDir)
-  for (const extra of extras) {
-    await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
-    await fs.rename(path.join(tmpExtrasDir, extra.name), extraFolderDir(projectId, extra.name))
-  }
-  await fs.rm(tmpExtrasDir, { recursive: true, force: true })
-  await writeMeta(currentMetaPath(projectId), meta)
-  await pruneHistory(projectId)
-
-  const db = getDb()
-  db.prepare(
-    `UPDATE projects SET last_deployed_at = @deployedAt,
-       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
-  ).run({ projectId, deployedAt: meta.deployedAt })
-
-  return getProjectDeploySettings(projectId)
 }
 
 /**
