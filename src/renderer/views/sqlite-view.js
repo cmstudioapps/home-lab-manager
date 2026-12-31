@@ -17,6 +17,16 @@ import { confirmAction } from '../components/confirm-dialog.js'
 const PAGE_SIZE = 50
 
 /**
+ * Retorna só as colunas alteradas no formulário. Como os campos são
+ * texto, regravar as demais converteria BLOB em string e '' em NULL.
+ */
+export function changedValues(row, values) {
+  return Object.fromEntries(
+    Object.entries(values).filter(([col, value]) => String(value ?? '') !== String(row[col] ?? ''))
+  )
+}
+
+/**
  * @param {{ initialPaths?: string[] }} [options] - absolute paths to
  *   auto-open on mount (e.g. a project's discovered .db/.sqlite files
  *   when this view is embedded in the project detail "Bancos de dados"
@@ -410,8 +420,8 @@ export function renderSqliteView(options = {}) {
         initialValues: row,
         lockedColumns: keyCols,
         onSubmit: async (values) => {
-          const patch = { ...values }
-          for (const k of keyCols) delete patch[k]
+          const patch = changedValues(row, values)
+          if (Object.keys(patch).length === 0) return
           await window.api.sqlite.updateRow(activeDbId, activeTable, keyValues, patch)
           await loadPage()
           showToast({ title: 'Linha salva', text: `Em "${activeTable}"` })
