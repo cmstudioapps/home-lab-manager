@@ -3,7 +3,7 @@
 // renderer e cancelamento. A chave nunca sai do main.
 
 import { randomUUID } from 'node:crypto'
-import { BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../../core/db.js'
@@ -78,7 +78,7 @@ function systemPrompt(project) {
     'Responda em português, direto, sem rodeio. Você ajuda a operar este servidor: iniciar/parar, modo isolado, recursos, logs, ler arquivos e consultar bancos.',
     '',
     'REGRAS DURAS:',
-    '- Você NÃO altera arquivos. Não existe ferramenta de escrita e você não deve tentar contornar isso com comandos.',
+    '- Você NÃO altera arquivos, com UMA exceção: editar o package.json por linha (editar_package_json), nunca o arquivo inteiro, e só depois que o usuário aprova o diff na tela. Não tente contornar isso com comandos.',
     '- Banco de dados é somente leitura (SELECT).',
     '- Comando arbitrário só roda depois que o usuário aprova na tela; se ele negar, não insista.',
     '- Nunca invente estado: se não sabe, use uma ferramenta pra conferir.',
@@ -116,7 +116,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
   runningByProject.set(projectId, controller)
   saveMessage(projectId, 'user', message)
 
-  const requestConfirm = ({ comando, titulo, pasta, origem }) =>
+  const requestConfirm = ({ comando, titulo, pasta, origem, diff }) =>
     new Promise((resolve) => {
       const requestId = randomUUID()
       const timer = setTimeout(() => {
@@ -127,7 +127,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
         clearTimeout(timer)
         resolve(approved)
       })
-      emit({ type: 'confirm', requestId, comando, titulo, pasta, origem })
+      emit({ type: 'confirm', requestId, comando, titulo, pasta, origem, diff })
     })
 
   try {
@@ -171,6 +171,9 @@ export async function sendMessage(projectId, text, emit, sender = null) {
 function downloadCtx(projectId, sender) {
   const win = sender ? BrowserWindow.fromWebContents(sender) : BrowserWindow.getAllWindows()[0]
   return {
+    // Backup do package.json antes da única escrita do Boby fica
+    // fora do projeto (não suja a pasta nem entra no deploy).
+    backupDir: path.join(app.getPath('userData'), 'boby-backups', String(projectId)),
     async downloadFile(filePath) {
       const result = await dialog.showSaveDialog(win, { title: 'Baixar cópia do arquivo', defaultPath: path.basename(filePath) })
       if (result.canceled || !result.filePath) return { canceled: true }

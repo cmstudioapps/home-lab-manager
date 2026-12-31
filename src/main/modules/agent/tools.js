@@ -2,11 +2,12 @@
 // O que ele PODE (ordem do Caio): rodar comando de diagnóstico (com
 // confirmação), ver/ativar/desativar modo isolado, RAM/CPU/rede,
 // iniciar/parar servidor e comandos, ler arquivos, buscar no banco
-// isolado e no da pasta original. O que NÃO pode: alterar arquivo —
-// não existe tool de escrita, banco é somente leitura e comando é
-// allowlist de diagnóstico sem shell (guards.js), então escrita é
-// impossível por construção. Caminho é validado pelo realpath:
-// symlink pra fora do projeto é recusado.
+// isolado e no da pasta original. Única escrita: editar o
+// package.json por linha, com confirmação e diff na tela
+// (package-json-edit.js). Fora isso, alterar arquivo é impossível
+// por construção: banco é somente leitura e comando é allowlist de
+// diagnóstico sem shell (guards.js). Caminho é validado pelo
+// realpath: symlink pra fora do projeto é recusado.
 
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
@@ -20,6 +21,7 @@ import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
 import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
 import { lerManual, consultarManual, pesquisarManual } from './manual.js'
+import { applyPackageJsonEdit, diffTexto } from './package-json-edit.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
@@ -132,7 +134,7 @@ function openReadonlyDb(project, onde, banco) {
  * @param {number} projectId
  * @param {{ requestConfirm: (info: {comando: string, titulo?: string, pasta?: object, origem?: object}) => Promise<boolean> }} ctx
  */
-const ACTION_TOOLS = new Set(['ativar_modo_isolado','desativar_modo_isolado','iniciar_servidor','parar_servidor','reiniciar_servidor','rodar_comando','aplicar_alteracoes','voltar_versao','baixar_banco','baixar_copia_isolada'])
+const ACTION_TOOLS = new Set(['ativar_modo_isolado','desativar_modo_isolado','iniciar_servidor','parar_servidor','reiniciar_servidor','rodar_comando','aplicar_alteracoes','voltar_versao','baixar_banco','baixar_copia_isolada','editar_package_json'])
 
 export function buildTools(projectId, ctx, { readOnly = false } = {}) {
   const project = getProject(projectId)
@@ -452,6 +454,28 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return result?.canceled ? 'Download cancelado na janela de escolha.' : `Cópia isolada exportada para ${result.destDir}.`
     },
 
+    async editar_package_json(params) {
+      // Pasta vigente, igual ao rodar_comando: produção com cópia
+      // edita o package.json da cópia isolada; senão, o da original.
+      // O selo do cartão mostra exatamente onde vai escrever.
+      const settings = deploy.getProjectDeploySettings(projectId)
+      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+      const rootDir = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
+      const result = await applyPackageJsonEdit({
+        rootDir,
+        edicoes: params?.edicoes,
+        backupDir: ctx.backupDir,
+        confirm: (diff) => ctx.requestConfirm({
+          comando: `package.json (${isolada ? 'cópia isolada' : 'pasta original'})\n${diffTexto(diff)}`,
+          titulo: 'O Boby quer editar o package.json, linha a linha:',
+          pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+          diff
+        })
+      })
+      if (!result.aplicado) return 'O usuário NÃO aprovou a edição do package.json. Não insista nem tente de outro jeito.'
+      return `package.json editado (${result.diff.length} linha(s)) na ${isolada ? 'cópia isolada (produção)' : 'pasta original (desenvolvimento)'}. Backup do anterior em ${result.backupPath}. Se o servidor está rodando, pode precisar reiniciar pra valer.`
+    },
+
     async resumir_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
       const files = await walkFiles(project.directory)
@@ -498,5 +522,6 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]]
 - [[!resumir_projeto]] — resumo geral do projeto
+- [[!editar_package_json:{"edicoes":[{"linha":5,"novoTexto":"  \"start\": \"node server.js\","}]}]] — ÚNICA escrita: package.json da pasta vigente, por linha (troca; "novoTexto":null apaga; {"inserirApos":5,"novoTexto":"..."} insere), nunca o arquivo inteiro; usuário confirma vendo o diff. Lê o arquivo antes pra acertar o número da linha
 - [[!consultar_banco:{"onde":"original","banco":"dados.db","sql":"SELECT * FROM usuarios LIMIT 10"}]] — SOMENTE leitura
 `.trim()

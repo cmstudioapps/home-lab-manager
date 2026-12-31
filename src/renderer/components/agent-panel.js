@@ -132,7 +132,7 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     }
   }
 
-  function addConfirmCard(requestId, { comando, titulo, pasta, origem }) {
+  function addConfirmCard(requestId, { comando, titulo, pasta, origem, diff }) {
     const card = document.createElement('div')
     // Borda na cor da pasta de destino: vermelho produção (isolada), azul desenvolvimento (original).
     card.className = `agent-confirm${pasta ? ` agent-confirm--${pasta.tipo === 'isolada' ? 'isolated' : 'original'}` : ''}`
@@ -155,6 +155,27 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     const code = document.createElement('code')
     code.className = 'agent-confirm__code'
     code.textContent = comando
+    // Diff linha a linha (edição do package.json): vermelho sai,
+    // verde entra — a pessoa aprova vendo exatamente o que muda.
+    let diffEl = null
+    if (Array.isArray(diff) && diff.length) {
+      diffEl = document.createElement('div')
+      diffEl.className = 'agent-confirm__diff'
+      for (const d of diff) {
+        if (d.antes != null) {
+          const row = document.createElement('div')
+          row.className = 'agent-confirm__diff-line agent-confirm__diff-line--out'
+          row.textContent = `- ${d.antes}`
+          diffEl.appendChild(row)
+        }
+        if (d.depois != null) {
+          const row = document.createElement('div')
+          row.className = 'agent-confirm__diff-line agent-confirm__diff-line--in'
+          row.textContent = `+ ${d.depois}`
+          diffEl.appendChild(row)
+        }
+      }
+    }
     const actions = document.createElement('div')
     actions.className = 'agent-confirm__actions'
     const deny = document.createElement('button')
@@ -193,7 +214,7 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     deny.addEventListener('click', () => answer(false))
     allow.addEventListener('click', () => answer(true))
     actions.append(deny, allow)
-    card.append(title, ...(folderRow ? [folderRow] : []), code, actions)
+    card.append(title, ...(folderRow ? [folderRow] : []), code, ...(diffEl ? [diffEl] : []), actions)
     messagesEl.appendChild(card)
     scrollDown()
   }

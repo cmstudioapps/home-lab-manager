@@ -310,3 +310,15 @@ body.is-resizing-boby {
 .agent-msg hr { border: none; border-top: 1px solid var(--color-border); margin: 8px 0; }
 .agent-msg table { border-collapse: collapse; margin: 6px 0; font-size: 12.5px; display: block; overflow-x: auto; }
 .agent-msg th, .agent-msg td { border: 1px solid var(--color-border); padding: 4px 8px; text-align: left; }
+
+.agent-confirm__diff {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 220px;
+}
+.agent-confirm__diff-line { padding: 2px 8px; white-space: pre; }
+.agent-confirm__diff-line--out { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+.agent-confirm__diff-line--in { background: rgba(22, 163, 74, 0.12); color: #15803d; }
