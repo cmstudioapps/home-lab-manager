@@ -45,6 +45,7 @@ import { createAgentPanel } from '../components/agent-panel.js'
 import { createBobyFilesTab } from '../components/boby-files.js'
 import { createInternetCard } from '../components/internet-card.js'
 import { createFolderBadge, decidirPastaTerminal, escolherPastaDoProjeto } from '../components/run-origin.js'
+import { showToast } from '../components/toast.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { createMetricChart } from '../components/metric-chart.js'
@@ -247,18 +248,21 @@ export function renderProjectDetailView({ project, onBack }) {
     </div>
     <div>
       <h1 class="view-header__title">${escapeHtml(project.name)}</h1>
-      <p class="view-header__subtitle">${escapeHtml(project.directory)}</p>
+      <p class="view-header__subtitle">Desenvolvimento (pasta original): ${escapeHtml(project.directory)}</p>
     </div>
   `
   header.appendChild(identity)
 
   const headerActions = document.createElement('div')
   headerActions.className = 'view-header__actions'
-  const openFolderBtn = createButton({ label: 'Abrir pasta', variant: 'secondary', icon: icon('folder') })
+  const openFolderBtn = createButton({ label: 'Abrir pasta…', variant: 'secondary', icon: icon('folder') })
   openFolderBtn.addEventListener('click', async () => {
     try {
       const pasta = await escolherPastaDoProjeto(project)
-      if (pasta) await window.api.projects.openInFolder(pasta)
+      if (pasta) {
+        await window.api.projects.openInFolder(pasta.caminho)
+        showToast({ title: pasta.tipo === 'isolada' ? 'Abrindo Produção (cópia isolada)' : 'Abrindo Desenvolvimento (pasta original)' })
+      }
     } catch (err) {
       console.error('projects:openInFolder failed', err)
     }
@@ -533,7 +537,7 @@ export function renderProjectDetailView({ project, onBack }) {
     infoCard.className = 'card detail-details'
     infoCard.innerHTML = `
       <div class="detail-details__row"><span>Estado</span><strong id="live-process-summary">Verificando…</strong></div>
-      <div class="detail-details__row"><span>Pasta</span><code>${escapeHtml(project.directory)}</code></div>
+      <div class="detail-details__row"><span>Pasta original (desenvolvimento)</span><code>${escapeHtml(project.directory)}</code></div>
       ${project.tech ? `<div class="detail-details__row"><span>Tecnologia</span><strong>${escapeHtml(project.tech)}</strong></div>` : ''}
       ${project.port ? `<div class="detail-details__row"><span>Porta</span><strong>:${project.port}</strong></div>` : ''}
     `

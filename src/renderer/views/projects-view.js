@@ -398,7 +398,10 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
   async function handleOpenFolder(project) {
     try {
       const pasta = await escolherPastaDoProjeto(project)
-      if (pasta) await window.api.projects.openInFolder(pasta)
+      if (pasta) {
+        await window.api.projects.openInFolder(pasta.caminho)
+        showToast({ title: pasta.tipo === 'isolada' ? 'Abrindo Produção (cópia isolada)' : 'Abrindo Desenvolvimento (pasta original)' })
+      }
     } catch (err) {
       console.error('projects:openInFolder failed', err)
     }

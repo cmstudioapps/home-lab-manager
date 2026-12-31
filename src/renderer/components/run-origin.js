@@ -155,7 +155,7 @@ export function createRunOriginLine(info, running) {
  * cópia abre a original. Antes "Abrir pasta" abria sempre a
  * original, mesmo com produção rodando na cópia isolada.
  * @param {{ id: number, directory: string }} project
- * @returns {Promise<string|null>} caminho escolhido ou null (cancelou)
+ * @returns {Promise<{ caminho: string, tipo: 'isolada'|'original' }|null>}
  */
 export async function escolherPastaDoProjeto(project) {
   let info = null
@@ -185,7 +185,11 @@ export async function escolherPastaDoProjeto(project) {
       cancelLabel: 'Cancelar'
     })
     if (!resposta) return null
-    return resposta === 'extra' ? project.directory : info.snapshotDir
+    return resposta === 'extra'
+      ? { caminho: project.directory, tipo: 'original' }
+      : { caminho: info.snapshotDir, tipo: 'isolada' }
   }
-  return decisao.tipo === 'isolada' && info?.snapshotDir ? info.snapshotDir : project.directory
+  return decisao.tipo === 'isolada' && info?.snapshotDir
+    ? { caminho: info.snapshotDir, tipo: 'isolada' }
+    : { caminho: project.directory, tipo: 'original' }
 }

@@ -456,7 +456,10 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
       runBtn.disabled = true
       try {
         if (action.showOutput) outputLines.set(action.id, [])
-        await window.api.actions.run(action.id, escolha)
+        const resultado = await window.api.actions.run(action.id, escolha)
+        if (resultado?.pasta?.tipo === 'isolada') showToast({ title: 'Executando em Produção (cópia isolada)' })
+        else if (resultado?.pasta?.tipo === 'original') showToast({ title: 'Executando em Desenvolvimento (pasta original)' })
+        else if (resultado?.pasta?.tipo === 'customizado') showToast({ title: `Executando na pasta fixa: ${resultado.pasta.caminho}` })
         await refreshOrigem(); renderList()
       } catch (err) {
         console.error('actions:run failed', err)

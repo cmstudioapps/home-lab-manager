@@ -29,7 +29,7 @@ import { createButton } from '../components/button.js'
 import { createLogViewer } from './log-viewer.js'
 import { showToast } from './toast.js'
 import { confirmAction } from './confirm-dialog.js'
-import { createRunOriginLine } from './run-origin.js'
+import { createRunOriginLine, createFolderBadge } from './run-origin.js'
 
 const PROCESS_STATUS_LABEL = {
   stopped: 'Parado',
@@ -941,13 +941,23 @@ export function createCommandsSection({ project }) {
       if (cmd.cwd) {
         const raiz = (project.directory || '').replace(/\/$/, '')
         const segue = raiz && (cmd.cwd === raiz || cmd.cwd.startsWith(raiz + '/'))
-        metaParts.push(segue
-          ? 'Onde executar: pasta vigente do projeto (Produção cópia isolada / Desenvolvimento pasta original, conforme o modo)'
-          : `pasta fixa escolhida: ${cmd.cwd}`)
+        if (!segue) metaParts.push(`pasta fixa escolhida: ${cmd.cwd}`)
       }
       const envKeys = Object.keys(cmd.env || {})
       if (envKeys.length > 0) metaParts.push(`env: ${envKeys.join(', ')}`)
       meta.textContent = metaParts.join('  ·  ')
+      const raizCmd = (project.directory || '').replace(/\/$/, '')
+      if (cmd.cwd && raizCmd && (cmd.cwd === raizCmd || cmd.cwd.startsWith(raizCmd + '/'))) {
+        const selo = document.createElement('span')
+        selo.append(
+          document.createTextNode('Onde executar ao iniciar: '),
+          createFolderBadge({
+            tipo: project.productionMode ? 'isolada' : 'original',
+            caminho: project.productionMode ? null : project.directory
+          })
+        )
+        meta.prepend(selo, document.createTextNode(metaParts.length ? '  ·  ' : ''))
+      }
       row.appendChild(meta)
     }
 

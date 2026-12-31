@@ -132,7 +132,7 @@ export function createProjectCard({
   const menu = document.createElement('div')
   menu.className = 'project-card__run-menu-list project-card__menu-list'
   menu.hidden = true
-  for (const [label, fn] of [['Abrir pasta', onOpenFolder], ['Editar', onEdit], ['Remover', onDelete]]) {
+  for (const [label, fn] of [['Abrir pasta…', onOpenFolder], ['Editar', onEdit], ['Remover', onDelete]]) {
     const item = document.createElement('button')
     item.type = 'button'
     item.className = 'project-card__run-menu-item'
