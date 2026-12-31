@@ -76,7 +76,8 @@ test('tools da Boby expõem consultar/pesquisar manual; prompt só aponta', () =
   assert.match(tools, /\[\[!consultar_manual:/)
   assert.match(tools, /\[\[!pesquisar_manual:/)
   // Leitura: não entra na lista de ação (modo autônomo pode consultar).
-  const actionTools = tools.match(/const ACTION_TOOLS = new Set\(\[([^\]]*)\]\)/)[1]
+  const gate = readFileSync(path.join(root, 'src/main/modules/agent/permission-gate.js'), 'utf8')
+  const actionTools = gate.match(/SENSITIVE_TOOLS = Object\.freeze\(\[([^\]]*)\]\)/)[1]
   assert.doesNotMatch(actionTools, /manual/)
 
   const service = readFileSync(path.join(root, 'src/main/modules/agent/service.js'), 'utf8')

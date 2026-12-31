@@ -109,10 +109,12 @@ export function diffTexto(diff) {
  * atômica. `confirm(diff)` é o cartão na tela (com selo da pasta);
  * false = não escreve nada, nem backup.
  */
-export async function applyPackageJsonEdit({ rootDir, edicoes, confirm, backupDir }) {
-  if (typeof confirm !== 'function') throw new Error('Edição sem confirmação não existe.')
-  if (!backupDir) throw new Error('Sem pasta de backup configurada — não editei nada.')
-
+/**
+ * Lê o package.json editável da raiz (mesmas guardas da escrita:
+ * sem symlink, arquivo comum, tamanho teto). Usado pelo portão de
+ * permissão pra montar o diff do cartão antes da aprovação.
+ */
+export async function lerPackageJsonEditavel(rootDir) {
   const realRoot = await fs.realpath(rootDir)
   const alvo = path.join(realRoot, 'package.json')
   const stat = await fs.lstat(alvo).catch(() => null)
@@ -122,8 +124,19 @@ export async function applyPackageJsonEdit({ rootDir, edicoes, confirm, backupDi
   }
   if (!stat.isFile()) throw new Error('package.json não é um arquivo comum. Não editei nada.')
   if (stat.size > MAX_BYTES) throw new Error(`package.json grande demais (${stat.size} bytes). Não editei nada.`)
+  return { realRoot, alvo, stat, conteudo: await fs.readFile(alvo, 'utf8') }
+}
 
-  const conteudo = await fs.readFile(alvo, 'utf8')
+export async function applyPackageJsonEdit({ rootDir, edicoes, confirm, backupDir, conteudoAprovado }) {
+  if (typeof confirm !== 'function') throw new Error('Edição sem confirmação não existe.')
+  if (!backupDir) throw new Error('Sem pasta de backup configurada — não editei nada.')
+
+  const { realRoot, alvo, stat, conteudo } = await lerPackageJsonEditavel(rootDir)
+  // O diff aprovado no cartão foi calculado sobre este conteúdo;
+  // se o arquivo já é outro, a aprovação não vale pra ele.
+  if (conteudoAprovado != null && conteudo !== conteudoAprovado) {
+    throw new Error('O package.json mudou desde que o diff foi mostrado — não editei nada. Pede de novo pra ver o diff atual.')
+  }
   const { novoConteudo, diff } = planPackageJsonEdit(conteudo, edicoes)
 
   const aprovado = await confirm(diff)

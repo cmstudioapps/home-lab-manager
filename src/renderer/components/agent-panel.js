@@ -132,7 +132,7 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     }
   }
 
-  function addConfirmCard(requestId, { comando, titulo, pasta, origem, diff }) {
+  function addConfirmCard(requestId, { comando, titulo, pasta, origem, diff, senha }) {
     const card = document.createElement('div')
     // Borda na cor da pasta de destino: vermelho produção (isolada), azul desenvolvimento (original).
     card.className = `agent-confirm${pasta ? ` agent-confirm--${pasta.tipo === 'isolada' ? 'isolated' : 'original'}` : ''}`
@@ -176,6 +176,26 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
         }
       }
     }
+    // Card seguro: ação sensível pode exigir PIN/senha (quem pede
+    // é o app, nunca o agente). Campo mascarado, nunca salvo nem
+    // mostrado de novo; vai só pro main conferir/usar na ação e
+    // é limpo da tela ao decidir.
+    let senhaWrap = null
+    let senhaInput = null
+    let senhaErro = null
+    if (senha) {
+      senhaWrap = document.createElement('label')
+      senhaWrap.className = 'agent-confirm__senha'
+      const rotulo = document.createElement('span')
+      rotulo.textContent = senha.rotulo || 'Digite sua senha pra confirmar'
+      senhaInput = document.createElement('input')
+      senhaInput.type = 'password'
+      senhaInput.autocomplete = 'off'
+      senhaInput.placeholder = senha.tipo === 'pin' ? 'PIN' : 'Senha'
+      senhaErro = document.createElement('span')
+      senhaErro.className = 'agent-confirm__senha-erro'
+      senhaWrap.append(rotulo, senhaInput, senhaErro)
+    }
     const actions = document.createElement('div')
     actions.className = 'agent-confirm__actions'
     const deny = document.createElement('button')
@@ -194,17 +214,32 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
       if (decided) return false
       decided = true
       actions.remove()
+      if (senhaWrap) senhaWrap.remove() // campo de senha some do registro
       card.classList.add('agent-confirm--decided', className)
       title.textContent = label
       return true
     }
-    const answer = (approved) => {
+    const answer = async (approved) => {
+      if (decided) return
+      const digitada = senhaInput ? senhaInput.value : undefined
+      if (approved && senhaInput && !digitada) {
+        senhaErro.textContent = 'Digite pra confirmar.'
+        senhaInput.focus()
+        return
+      }
+      // Main confere o PIN; errado mantém o cartão aberto.
+      const result = await window.api.agent.confirmResponse(requestId, approved, digitada).catch(() => null)
+      if (senhaInput) senhaInput.value = ''
+      if (approved && result && result.ok === false) {
+        senhaErro.textContent = result.erro || 'Não conferiu. Tenta de novo.'
+        senhaInput.focus()
+        return
+      }
       if (!closeCard(
         approved ? '✓ Você permitiu:' : '✕ Você negou:',
         approved ? 'agent-confirm--approved' : 'agent-confirm--denied'
       )) return
       setStatus('Pensando…')
-      window.api.agent.confirmResponse(requestId, approved).catch(() => {})
     }
     // O main desiste da confirmação em 120s (resolve como negado);
     // sem isso o cartão ficava eternamente com botões clicáveis à toa.
@@ -213,8 +248,13 @@ export function createAgentPanel({ project, onCollapse, onExpandChange, expanded
     }, 120000)
     deny.addEventListener('click', () => answer(false))
     allow.addEventListener('click', () => answer(true))
+    if (senhaInput) {
+      allow.disabled = true
+      senhaInput.addEventListener('input', () => { allow.disabled = !senhaInput.value; senhaErro.textContent = '' })
+      senhaInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && senhaInput.value) answer(true) })
+    }
     actions.append(deny, allow)
-    card.append(title, ...(folderRow ? [folderRow] : []), code, ...(diffEl ? [diffEl] : []), actions)
+    card.append(title, ...(folderRow ? [folderRow] : []), code, ...(diffEl ? [diffEl] : []), ...(senhaWrap ? [senhaWrap] : []), actions)
     messagesEl.appendChild(card)
     scrollDown()
   }

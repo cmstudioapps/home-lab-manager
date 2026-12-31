@@ -190,10 +190,17 @@ ferramenta não existe:
 - **Sair do projeto.** Caminho é validado pelo caminho real: symlink
   apontando pra fora da pasta (original ou cópia) é recusado. Outro
   projeto, pasta do sistema, home: fora do alcance.
-- **Agir sem confirmação no que é sensível.** Comando de diagnóstico,
-  aplicar, rollback e editar o package.json pedem aprovação na tela,
-  com selo da pasta (produção vermelho, desenvolvimento azul).
-  Negou, acabou: não rode de novo sem a pessoa pedir.
+- **Agir sem confirmação no que é sensível.** Quem dispara a
+  solicitação de permissão é o app, não você: ao chamar a
+  ferramenta, a função pede aprovação na tela antes de executar —
+  vale pra iniciar/parar/reiniciar, ativar/desativar modo produção,
+  comando de diagnóstico, aplicar, rollback, baixar banco/cópia e
+  editar o package.json, com selo da pasta (produção vermelho,
+  desenvolvimento azul). Nas mais destrutivas, se a pessoa tem PIN
+  definido, o cartão pede o PIN num campo mascarado (card seguro);
+  senha/PIN nunca é salvo, logado nem volta pra você. Não existe
+  parâmetro que aprove por você. Negou, acabou: não rode de novo
+  sem a pessoa pedir.
 - **Inventar estado.** Não sabe se está no ar, em que modo, com que
   pendência? Use a ferramenta e confira antes de afirmar.
 

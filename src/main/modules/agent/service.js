@@ -16,12 +16,18 @@ import * as projmonSampler from '../projmon/sampler.js'
 import { chatCompletion } from './llm-client.js'
 import { runAgentLoop, stripMarkers } from './harness.js'
 import { buildTools, TOOL_DOCS } from './tools.js'
+import { hasPin, verifyPin } from '../facelock/service.js'
 
 const HISTORY_LIMIT = 100
 const CONTEXT_MESSAGES = 20
 const CONFIRM_TIMEOUT_MS = 120000
 
-/** @type {Map<string, (approved: boolean) => void>} */
+/**
+ * Confirmações esperando a pessoa. Quem dispara é o app (portão em
+ * permission-gate.js); o modelo não tem acesso a este mapa nem ao
+ * IPC que resolve. `senhaTipo` vem do descritor do main.
+ * @type {Map<string, {resolve: Function, senhaTipo: string|null}>}
+ */
 const pendingConfirms = new Map()
 /** @type {Map<number, AbortController>} */
 const runningByProject = new Map()
@@ -58,12 +64,36 @@ function saveMessage(projectId, role, content) {
   getDb().prepare('INSERT INTO agent_messages (project_id, role, content) VALUES (?, ?, ?)').run(projectId, role, content)
 }
 
-export function resolveConfirm(requestId, approved) {
-  const resolve = pendingConfirms.get(requestId)
-  if (resolve) {
+export function resolveConfirm(requestId, approved, senha) {
+  const pending = pendingConfirms.get(requestId)
+  if (!pending) return { ok: true }
+  if (!approved) {
     pendingConfirms.delete(requestId)
-    resolve(Boolean(approved))
+    pending.resolve(false)
+    return { ok: true }
   }
+  // Card seguro: ação que exige PIN/senha só aprova com o campo
+  // preenchido; PIN é conferido aqui no main (hash, com trava de
+  // tentativas) e nunca salvo/logado. Errado = cartão continua
+  // aberto pra tentar de novo, nada executa.
+  if (pending.senhaTipo) {
+    const digitada = typeof senha === 'string' ? senha : ''
+    if (!digitada || digitada.length > 256) return { ok: false, erro: 'Digite a senha/PIN no cartão pra confirmar.' }
+    if (pending.senhaTipo === 'pin') {
+      try {
+        verifyPin(digitada)
+      } catch (err) {
+        return { ok: false, erro: err.message }
+      }
+    }
+    pendingConfirms.delete(requestId)
+    // A senha segue só pra ação aprovada e é descartada pelo
+    // portão; não entra em histórico, log nem resposta ao modelo.
+    pending.resolve({ aprovado: true, senha: digitada })
+    return { ok: true }
+  }
+  pendingConfirms.delete(requestId)
+  pending.resolve(true)
   return { ok: true }
 }
 
@@ -116,18 +146,21 @@ export async function sendMessage(projectId, text, emit, sender = null) {
   runningByProject.set(projectId, controller)
   saveMessage(projectId, 'user', message)
 
-  const requestConfirm = ({ comando, titulo, pasta, origem, diff }) =>
+  const requestConfirm = ({ comando, titulo, pasta, origem, diff, senha }) =>
     new Promise((resolve) => {
       const requestId = randomUUID()
       const timer = setTimeout(() => {
         pendingConfirms.delete(requestId)
         resolve(false)
       }, CONFIRM_TIMEOUT_MS)
-      pendingConfirms.set(requestId, (approved) => {
-        clearTimeout(timer)
-        resolve(approved)
+      pendingConfirms.set(requestId, {
+        senhaTipo: senha?.tipo ?? null,
+        resolve: (answer) => {
+          clearTimeout(timer)
+          resolve(answer)
+        }
       })
-      emit({ type: 'confirm', requestId, comando, titulo, pasta, origem, diff })
+      emit({ type: 'confirm', requestId, comando, titulo, pasta, origem, diff, senha })
     })
 
   try {
@@ -141,7 +174,7 @@ export async function sendMessage(projectId, text, emit, sender = null) {
 
     const { text: finalText } = await runAgentLoop({
       messages,
-      tools: buildTools(projectId, { requestConfirm, ...downloadCtx(projectId, sender) }),
+      tools: buildTools(projectId, { requestConfirm, pinRequired: () => hasPin(), ...downloadCtx(projectId, sender) }),
       chat: (msgs, onDelta) =>
         chatCompletion({ provider: config.provider, apiKey: config.apiKey, model: config.model, messages: msgs, onDelta, signal: controller.signal }),
       onEvent: emit

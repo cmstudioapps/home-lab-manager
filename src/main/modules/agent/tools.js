@@ -1,13 +1,19 @@
 // Ferramentas do agente, escopo = projeto atual, validação no main.
-// O que ele PODE (ordem do Caio): rodar comando de diagnóstico (com
-// confirmação), ver/ativar/desativar modo isolado, RAM/CPU/rede,
-// iniciar/parar servidor e comandos, ler arquivos, buscar no banco
-// isolado e no da pasta original. Única escrita: editar o
-// package.json por linha, com confirmação e diff na tela
-// (package-json-edit.js). Fora isso, alterar arquivo é impossível
-// por construção: banco é somente leitura e comando é allowlist de
-// diagnóstico sem shell (guards.js). Caminho é validado pelo
-// realpath: symlink pra fora do projeto é recusado.
+// O que ele PODE (ordem do Caio): rodar comando de diagnóstico,
+// ver/ativar/desativar modo isolado, RAM/CPU/rede, iniciar/parar
+// servidor e comandos, ler arquivos, buscar no banco isolado e no
+// da pasta original. Única escrita: editar o package.json por
+// linha, com diff na tela (package-json-edit.js).
+//
+// PERMISSÃO (ordem do Caio): quem dispara a solicitação é o APP,
+// não o agente. Toda ação sensível (SENSITIVE_TOOLS) passa pelo
+// portão em permission-gate.js: o modelo só chama a ferramenta, a
+// função pede a confirmação no cartão (com PIN/senha mascarada
+// quando o descritor do main exige) e só executa depois do sim da
+// pessoa. Não há parâmetro que pule isso. Fora isso, alterar
+// arquivo é impossível por construção: banco é somente leitura e
+// comando é allowlist de diagnóstico sem shell (guards.js).
+// Caminho é validado pelo realpath: symlink pra fora é recusado.
 
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
@@ -21,7 +27,8 @@ import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
 import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
 import { lerManual, consultarManual, pesquisarManual } from './manual.js'
-import { applyPackageJsonEdit, diffTexto } from './package-json-edit.js'
+import { applyPackageJsonEdit, diffTexto, lerPackageJsonEditavel, planPackageJsonEdit } from './package-json-edit.js'
+import { SENSITIVE_TOOLS, wrapSensitiveTools } from './permission-gate.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
@@ -134,10 +141,24 @@ function openReadonlyDb(project, onde, banco) {
  * @param {number} projectId
  * @param {{ requestConfirm: (info: {comando: string, titulo?: string, pasta?: object, origem?: object}) => Promise<boolean> }} ctx
  */
-const ACTION_TOOLS = new Set(['ativar_modo_isolado','desativar_modo_isolado','iniciar_servidor','parar_servidor','reiniciar_servidor','rodar_comando','aplicar_alteracoes','voltar_versao','baixar_banco','baixar_copia_isolada','editar_package_json'])
+const ACTION_TOOLS = new Set(SENSITIVE_TOOLS)
 
 export function buildTools(projectId, ctx, { readOnly = false } = {}) {
   const project = getProject(projectId)
+
+  // Pasta vigente (onde o servidor roda / rodaria) pro selo do cartão.
+  const vigente = () => {
+    const settings = deploy.getProjectDeploySettings(projectId)
+    const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+    return { isolada, rootDir: isolada ? deploy.currentSnapshotDir(projectId) : project.directory }
+  }
+  // PIN no cartão só nas ações mais destrutivas e só se a pessoa
+  // já tem PIN definido (bloqueio facial). Quem decide é o main
+  // (ctx.pinRequired), nunca o modelo. Senha root: nenhuma ação
+  // atual precisa; o mecanismo aceita senha:{tipo:'root'} num
+  // descritor futuro, sem comando sudo livre.
+  const senhaPin = () =>
+    ctx.pinRequired?.() ? { tipo: 'pin', rotulo: 'Digite seu PIN pra confirmar' } : undefined
 
   const tools = {
     // Manual lido do disco a cada consulta (manual/boby.md fora do
@@ -243,33 +264,8 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return lines.length ? truncateText(lines.join('\n')) : 'Sem saída registrada ainda pra este comando.'
     },
 
-    async rodar_comando(params) {
-      const comando = String(params?.comando ?? '').trim()
-      // Allowlist de diagnóstico, sem shell: escrita impossível por
-      // construção (nada de interpretador/redirecionamento/cadeia).
-      const parsed = parseDiagnosticCommand(comando)
-      if (parsed.error) return parsed.error
-      // Pasta decidida ANTES de confirmar: o selo do cartão mostra
-      // exatamente onde o comando vai rodar.
-      const settings = deploy.getProjectDeploySettings(projectId)
-      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
-      const cwd = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
-      // Argumento-caminho só dentro do projeto, pelo caminho real
-      // (symlink pra fora é recusado) e reescrito pro caminho real.
-      const args = [...parsed.args]
-      for (const i of parsed.pathArgs) {
-        try {
-          args[i] = resolveInside(cwd, args[i])
-        } catch (err) {
-          return err.message
-        }
-      }
-      const approved = await ctx.requestConfirm({
-        comando: [parsed.file, ...args].join(' '),
-        titulo: 'O Boby quer rodar este comando:',
-        pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
-      })
-      if (!approved) return 'O usuário NÃO aprovou esse comando. Não rode de novo sem ele pedir.'
+    async rodar_comando(params, info) {
+      const { parsed, args, cwd } = info._aprovado
       return await new Promise((resolve) => {
         const child = spawn(parsed.file, args, {
           cwd,
@@ -396,13 +392,6 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async aplicar_alteracoes() {
-      const approved = await ctx.requestConfirm({
-        comando: 'Aplicar alterações da pasta original na cópia isolada (deploy). O banco de produção é preservado — aplicar nunca substitui os dados gravados em produção.',
-        titulo: 'O Boby quer aplicar as alterações:',
-        origem: pastaInfo(project, 'original'),
-        pasta: pastaInfo(project, 'isolada')
-      })
-      if (!approved) return 'O usuário NÃO aprovou aplicar. Não insista.'
       const result = await deploy.deploy(projectId, {
         listProjectCommandStatuses: () => listCommands(projectId).map((c) => processManager.status(c.id).status)
       })
@@ -410,12 +399,6 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async voltar_versao(params) {
-      const approved = await ctx.requestConfirm({
-        comando: `Voltar a cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback)`,
-        titulo: 'O Boby quer voltar a versão:',
-        pasta: pastaInfo(project, 'isolada')
-      })
-      if (!approved) return 'O usuário NÃO aprovou o rollback. Não insista.'
       const result = await deploy.rollback(projectId, params?.snapshotId ?? null, {
         listProjectCommandStatuses: () => listCommands(projectId).map((c) => processManager.status(c.id).status)
       })
@@ -454,23 +437,16 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return result?.canceled ? 'Download cancelado na janela de escolha.' : `Cópia isolada exportada para ${result.destDir}.`
     },
 
-    async editar_package_json(params) {
-      // Pasta vigente, igual ao rodar_comando: produção com cópia
-      // edita o package.json da cópia isolada; senão, o da original.
-      // O selo do cartão mostra exatamente onde vai escrever.
-      const settings = deploy.getProjectDeploySettings(projectId)
-      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
-      const rootDir = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
+    async editar_package_json(params, info) {
+      const { rootDir, isolada, conteudo, diff } = info._aprovado
       const result = await applyPackageJsonEdit({
         rootDir,
         edicoes: params?.edicoes,
         backupDir: ctx.backupDir,
-        confirm: (diff) => ctx.requestConfirm({
-          comando: `package.json (${isolada ? 'cópia isolada' : 'pasta original'})\n${diffTexto(diff)}`,
-          titulo: 'O Boby quer editar o package.json, linha a linha:',
-          pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
-          diff
-        })
+        conteudoAprovado: conteudo,
+        // A aprovação já aconteceu no portão; aqui só confere que
+        // o diff a gravar é exatamente o diff que a pessoa viu.
+        confirm: async (diffAtual) => JSON.stringify(diffAtual) === JSON.stringify(diff)
       })
       if (!result.aplicado) return 'O usuário NÃO aprovou a edição do package.json. Não insista nem tente de outro jeito.'
       return `package.json editado (${result.diff.length} linha(s)) na ${isolada ? 'cópia isolada (produção)' : 'pasta original (desenvolvimento)'}. Backup do anterior em ${result.backupPath}. Se o servidor está rodando, pode precisar reiniciar pra valer.`
@@ -496,7 +472,118 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     }
   }
   if (readOnly) for (const name of ACTION_TOOLS) delete tools[name]
-  return tools
+
+  // Descritores de confirmação (código do main): validam ANTES do
+  // cartão e descrevem exatamente o que vai acontecer, com selo da
+  // pasta. O portão (permission-gate.js) dispara o cartão e só
+  // chama a implementação depois do sim da pessoa — o modelo não
+  // tem como pular, aprovar por parâmetro nem injetar senha.
+  const descritorServidor = (acao, titulo) => (params) => {
+    const cmd = commandOfProject(projectId, params?.comandoId)
+    const { isolada } = vigente()
+    return {
+      comando: `${acao} "${cmd.label}": ${[cmd.command, ...cmd.args].join(' ')}`,
+      titulo,
+      pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
+    }
+  }
+  const descriptors = {
+    ativar_modo_isolado: () => {
+      if (deploy.getProjectDeploySettings(projectId).productionMode && !deploy.hasDeployment(projectId)) {
+        return { erro: 'O modo produção já está LIGADO (projeto novo nasce assim), mas ainda não existe cópia isolada. Aplica a primeira versão na aba Produção — ou pede pra eu aplicar — antes de iniciar.' }
+      }
+      if (!deploy.hasDeployment(projectId)) {
+        return { erro: 'Não ativei: ainda não existe cópia isolada. Aplica uma versão na aba Produção primeiro.' }
+      }
+      return {
+        comando: 'Ativar o modo produção: o servidor passa a rodar da cópia isolada (precisa reiniciar se já está no ar).',
+        titulo: 'O Boby quer ativar o modo produção:',
+        pasta: pastaInfo(project, 'isolada')
+      }
+    },
+    desativar_modo_isolado: () => ({
+      comando: 'Desativar o modo produção: o servidor passa a rodar direto da pasta original (precisa reiniciar se já está no ar).',
+      titulo: 'O Boby quer desativar o modo produção:',
+      pasta: pastaInfo(project, 'original'),
+      senha: senhaPin()
+    }),
+    iniciar_servidor: descritorServidor('Iniciar', 'O Boby quer iniciar o servidor:'),
+    parar_servidor: descritorServidor('Parar', 'O Boby quer parar o servidor:'),
+    reiniciar_servidor: descritorServidor('Reiniciar', 'O Boby quer reiniciar o servidor:'),
+    rodar_comando: (params) => {
+      const comando = String(params?.comando ?? '').trim()
+      // Allowlist de diagnóstico, sem shell: escrita impossível por
+      // construção (nada de interpretador/redirecionamento/cadeia).
+      const parsed = parseDiagnosticCommand(comando)
+      if (parsed.error) return { erro: parsed.error }
+      // Pasta decidida ANTES de confirmar: o selo do cartão mostra
+      // exatamente onde o comando vai rodar.
+      const { isolada, rootDir: cwd } = vigente()
+      const args = [...parsed.args]
+      for (const i of parsed.pathArgs) {
+        try {
+          args[i] = resolveInside(cwd, args[i])
+        } catch (err) {
+          return { erro: err.message }
+        }
+      }
+      return {
+        comando: [parsed.file, ...args].join(' '),
+        titulo: 'O Boby quer rodar este comando:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+        _aprovado: { parsed, args, cwd }
+      }
+    },
+    aplicar_alteracoes: () => ({
+      comando: 'Aplicar alterações da pasta original na cópia isolada (deploy). O banco de produção é preservado — aplicar nunca substitui os dados gravados em produção.',
+      titulo: 'O Boby quer aplicar as alterações:',
+      origem: pastaInfo(project, 'original'),
+      pasta: pastaInfo(project, 'isolada'),
+      senha: senhaPin()
+    }),
+    voltar_versao: (params) => ({
+      comando: `Voltar a cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback)`,
+      titulo: 'O Boby quer voltar a versão:',
+      pasta: pastaInfo(project, 'isolada'),
+      senha: senhaPin()
+    }),
+    baixar_banco: (params) => {
+      const root = rootFor(project, params?.onde)
+      const resolved = resolveInside(root, params?.banco)
+      if (!['.db', '.sqlite', '.sqlite3', '.json'].includes(path.extname(resolved).toLowerCase())) {
+        return { erro: 'Só dá pra baixar banco (.db/.sqlite) ou JSON.' }
+      }
+      return {
+        comando: `Baixar uma cópia de ${path.basename(resolved)} (${params?.onde === 'isolado' ? 'cópia isolada' : 'pasta original'}). Depois você escolhe onde salvar.`,
+        titulo: 'O Boby quer baixar este arquivo:',
+        pasta: pastaInfo(project, params?.onde === 'isolado' ? 'isolada' : 'original'),
+        senha: senhaPin()
+      }
+    },
+    baixar_copia_isolada: () => {
+      if (!deploy.hasDeployment(projectId)) return { erro: 'Ainda não existe cópia isolada pra baixar.' }
+      return {
+        comando: 'Baixar a cópia isolada inteira do projeto (inclui .env e configs). Depois você escolhe onde salvar.',
+        titulo: 'O Boby quer baixar a cópia isolada:',
+        pasta: pastaInfo(project, 'isolada'),
+        senha: senhaPin()
+      }
+    },
+    editar_package_json: async (params) => {
+      const { isolada, rootDir } = vigente()
+      const { conteudo } = await lerPackageJsonEditavel(rootDir)
+      const { diff } = planPackageJsonEdit(conteudo, params?.edicoes)
+      return {
+        comando: `package.json (${isolada ? 'cópia isolada' : 'pasta original'})\n${diffTexto(diff)}`,
+        titulo: 'O Boby quer editar o package.json, linha a linha:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+        diff,
+        senha: senhaPin(),
+        _aprovado: { rootDir, isolada, conteudo, diff }
+      }
+    }
+  }
+  return wrapSensitiveTools(tools, descriptors, ctx.requestConfirm)
 }
 
 export const TOOL_DOCS = `
@@ -505,9 +592,9 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!pesquisar_manual:{"palavra":"rollback"}]] — só trechos do manual que falam da palavra
 - [[!estado_projeto]] — nome, pasta, modo isolado e estado de cada comando
 - [[!ver_modo_isolado]] — se está no modo isolado, cópia aplicada e pendências
-- [[!ativar_modo_isolado]] / [[!desativar_modo_isolado]]
+- [[!ativar_modo_isolado]] / [[!desativar_modo_isolado]] — o app pede confirmação na tela antes
 - [[!recursos]] — RAM e CPU do projeto, CPU/RAM/rede do sistema
-- [[!iniciar_servidor]] / [[!parar_servidor]] / [[!reiniciar_servidor]] — comando principal; ou {"comandoId": 3} pra um específico
+- [[!iniciar_servidor]] / [[!parar_servidor]] / [[!reiniciar_servidor]] — comando principal; ou {"comandoId": 3} pra um específico; o app pede confirmação na tela antes
 - [[!logs_servidor]] — últimas linhas de saída do servidor
 - [[!rodar_comando:{"comando":"ls -la"}]] — SÓ diagnóstico da lista (ls, pwd, df -h, free -h, ps, ss, git status/log/diff --stat, npm ls, node -v…), sem shell; o usuário confirma antes na tela
 - [[!listar_arquivos:{"onde":"original"}]] — onde: "original" ou "isolado"; aceita "pasta"
@@ -520,7 +607,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!aplicar_alteracoes]] — aplica na cópia isolada; usuário confirma na tela
 - [[!voltar_versao]] — rollback da cópia; usuário confirma na tela
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
-- [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]]
+- [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto
 - [[!editar_package_json:{"edicoes":[{"linha":5,"novoTexto":"  \"start\": \"node server.js\","}]}]] — ÚNICA escrita: package.json da pasta vigente, por linha (troca; "novoTexto":null apaga; {"inserirApos":5,"novoTexto":"..."} insere), nunca o arquivo inteiro; usuário confirma vendo o diff. Lê o arquivo antes pra acertar o número da linha
 - [[!consultar_banco:{"onde":"original","banco":"dados.db","sql":"SELECT * FROM usuarios LIMIT 10"}]] — SOMENTE leitura

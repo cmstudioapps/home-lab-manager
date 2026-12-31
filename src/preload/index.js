@@ -309,7 +309,7 @@ const api = {
     clearHistory: (projectId) => invoke('agent:clearHistory', projectId),
     send: (projectId, text) => invoke('agent:send', projectId, text),
     cancel: (projectId) => invoke('agent:cancel', projectId),
-    confirmResponse: (requestId, approved) => invoke('agent:confirmResponse', requestId, approved),
+    confirmResponse: (requestId, approved, senha) => invoke('agent:confirmResponse', requestId, approved, senha),
     /** Eventos do agente: delta/status/tool/confirm/done/error. */
     onEvent: (callback) => {
       const listener = (_event, payload) => callback(payload)

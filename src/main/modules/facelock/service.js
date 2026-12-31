@@ -54,7 +54,7 @@ function isEnabled() {
   return getSetting(ENABLED_SETTING) === 'true'
 }
 
-function hasPin() {
+export function hasPin() {
   return Boolean(getSetting(PIN_SETTING))
 }
 
@@ -112,7 +112,13 @@ export function setPin(pin) {
   return getStatus()
 }
 
-export function unlockWithPin(pin) {
+/**
+ * Confere o PIN sem destravar nada — usado pelo cartão de
+ * confirmação da Boby (ação sensível pede o PIN no card seguro).
+ * Mesma proteção de tentativas do desbloqueio. O PIN digitado
+ * nunca é salvo nem logado; só o hash guardado é comparado.
+ */
+export function verifyPin(pin) {
   if (Date.now() < pinCooldownUntil) {
     const seconds = Math.ceil((pinCooldownUntil - Date.now()) / 1000)
     throw new Error(`PIN errado várias vezes. Espera ${seconds}s e tenta de novo.`)
@@ -132,6 +138,11 @@ export function unlockWithPin(pin) {
     throw new Error('PIN incorreto.')
   }
   pinFailures = 0
+  return true
+}
+
+export function unlockWithPin(pin) {
+  verifyPin(pin)
   locked = false
   return getStatus()
 }

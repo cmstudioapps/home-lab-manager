@@ -102,9 +102,11 @@ test('aplicar: symlink pra fora e mudança durante a confirmação abortam', asy
 
 test('fiação: tool com selo+diff, fora do autônomo, manual e prompt atualizados', () => {
   const tools = readFileSync(path.join(root, 'src/main/modules/agent/tools.js'), 'utf8')
-  assert.match(tools, /editar_package_json\(params\)/)
+  assert.match(tools, /editar_package_json\(params, info\)/)
   assert.match(tools, /pasta: pastaInfo\(project, isolada \? 'isolada' : 'original'\),\s*\n\s*diff/)
-  assert.match(tools, /ACTION_TOOLS = new Set\(\[[^\]]*'editar_package_json'\]\)/)
+  assert.match(tools, /ACTION_TOOLS = new Set\(SENSITIVE_TOOLS\)/)
+  const gate = readFileSync(path.join(root, 'src/main/modules/agent/permission-gate.js'), 'utf8')
+  assert.match(gate, /'editar_package_json'/)
   const service = readFileSync(path.join(root, 'src/main/modules/agent/service.js'), 'utf8')
   assert.match(service, /backupDir: path\.join\(app\.getPath\('userData'\), 'boby-backups'/)
   assert.match(service, /com UMA exceção: editar o package\.json por linha/)

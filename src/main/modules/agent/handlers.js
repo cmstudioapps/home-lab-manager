@@ -12,7 +12,7 @@ export function buildAgentHandlers() {
     'agent:setAutonomous': (_event, projectId, enabled) => setAutonomous(projectId, enabled),
     'agent:history': (_event, projectId) => listHistory(projectId),
     'agent:clearHistory': (_event, projectId) => clearHistory(projectId),
-    'agent:confirmResponse': (_event, requestId, approved) => resolveConfirm(requestId, approved),
+    'agent:confirmResponse': (_event, requestId, approved, senha) => resolveConfirm(requestId, approved, senha),
     'agent:cancel': (_event, projectId) => cancel(projectId),
     'agent:send': (event, projectId, text) =>
       sendMessage(projectId, text, (payload) => {
