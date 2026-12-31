@@ -1151,6 +1151,68 @@
   min-height: 0;
 }
 
+/* Selo de origem do terminal do projeto: Produção (cópia isolada,
+   vermelho) ou Desenvolvimento (pasta original, azul) — a pessoa tem
+   que saber onde o comando digitado vai mexer antes de digitar. */
+.terminal-origin-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-bottom: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: var(--color-bg-elevated);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.terminal-origin-bar--isolated {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.terminal-origin-bar__nota {
+  color: var(--color-text-tertiary);
+}
+
+.terminal-origin-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.terminal-origin-ask__titulo {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 650;
+  color: var(--color-text-primary);
+}
+
+.terminal-origin-ask__opcoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.terminal-origin-ask__btn {
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+}
+
+.terminal-origin-ask__nota {
+  margin: 0;
+  color: var(--color-text-tertiary);
+}
+
 .section-title-row {
   display: flex;
   align-items: center;

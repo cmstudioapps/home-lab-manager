@@ -1009,9 +1009,13 @@ export async function getDeployInfo(projectId) {
   const designatedRelativePath = settings.productionDbSourcePath
     ? path.relative(directory, settings.productionDbSourcePath)
     : null
+  const deployed = hasDeployment(projectId)
   return {
     ...settings,
-    hasDeployment: hasDeployment(projectId),
+    hasDeployment: deployed,
+    // Caminho da cópia isolada pra UI abrir terminal nela e mostrar o
+    // selo Produção com o caminho (null sem nada aplicado).
+    snapshotDir: deployed ? currentSnapshotDir(projectId) : null,
     extraFolders,
     excludedExtraFolders: detected.filter((e) => excludedNames.has(e.name)),
     // Pra UI deixar explícito, sem jargão: qual arquivo é a semente,

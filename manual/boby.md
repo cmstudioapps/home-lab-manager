@@ -28,7 +28,10 @@ Telas principais:
 - **Dentro do projeto**: Visão geral (comandos, ações, arquivos de
   dados, memória), Produção (modo produção, aplicar, versões
   anteriores), Bancos de dados (explorador SQLite), Arquivos JSON,
-  Terminal e Monitor (RAM/CPU do projeto e do sistema). Você, Boby,
+  Terminal (abre de onde o servidor roda: rodando na cópia isolada
+  abre nela, rodando na original abre nela, parado pergunta qual
+  pasta; o selo no topo diz Produção ou Desenvolvimento) e Monitor
+  (RAM/CPU do projeto e do sistema). Você, Boby,
   fica no painel lateral desse projeto, com opção de tela cheia.
 - **Terminal** (fora do projeto): terminal do sistema dentro do app.
 - **Monitor**: CPU, RAM e rede da máquina.

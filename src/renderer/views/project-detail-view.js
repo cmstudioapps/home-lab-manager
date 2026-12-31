@@ -16,8 +16,9 @@
 //                       scoped to just this project's databases
 //   Arquivos JSON    — the project's discovered .json files, opened in
 //                       the embedded JSON editor (views/json-view.js)
-//   Terminal         — views/terminal-view.js, but its PTY sessions are
-//                       spawned with cwd = this project's directory
+//   Terminal         — views/terminal-view.js, PTY cwd following the
+//                       server's run origin (isolated copy vs original
+//                       folder; stopped asks which, like the editor)
 //   Monitor          — intentionally an empty, clearly-marked stub; a
 //                       second pass wires per-project resource charts +
 //                       RAM governor settings here (see TAB_IDS below —
@@ -42,6 +43,7 @@ import { createDeploySection } from '../components/deploy-section.js'
 import { createEditorButton } from '../components/editor-buttons.js'
 import { createAgentPanel } from '../components/agent-panel.js'
 import { createBobyFilesTab } from '../components/boby-files.js'
+import { createFolderBadge, decidirPastaTerminal } from '../components/run-origin.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { renderTerminalView } from './terminal-view.js'
@@ -651,21 +653,121 @@ export function renderProjectDetailView({ project, onBack }) {
   }
 
   // ---- Terminal tab ---------------------------------------------------
+  // Mesma regra do botão do editor (decisão do Caio): servidor rodando
+  // na cópia isolada → terminal abre nela; rodando na original → abre
+  // nela; parado → pergunta qual pasta (cópia só se existir). O selo
+  // no topo diz onde abriu: Produção (vermelho) ou Desenvolvimento
+  // (azul), com o caminho. Antes abria sempre na pasta original, mesmo
+  // com o servidor rodando isolado — comando digitado ali mexia no
+  // desenvolvimento achando que era produção, e vice-versa.
   function buildTerminalTab() {
     const wrap = document.createElement('div')
     wrap.className = 'detail-terminal-wrap'
-    const terminalEl = renderTerminalView({ cwd: project.directory })
-    wrap.appendChild(terminalEl)
+    let terminalEl = null
+    let disposed = false
+
+    const carregando = document.createElement('div')
+    carregando.className = 'terminal-origin-ask'
+    carregando.textContent = 'Verificando de onde o servidor está rodando…'
+    wrap.appendChild(carregando)
+
+    function abrirTerminal(tipo, caminho) {
+      if (disposed || terminalEl) return
+      wrap.replaceChildren()
+      const barra = document.createElement('div')
+      barra.className = `terminal-origin-bar terminal-origin-bar--${tipo === 'isolada' ? 'isolated' : 'original'}`
+      const rotulo = document.createElement('span')
+      rotulo.textContent = 'Terminal aberto em:'
+      barra.append(rotulo, createFolderBadge({ tipo, caminho }))
+      const nota = document.createElement('span')
+      nota.className = 'terminal-origin-bar__nota'
+      nota.textContent =
+        tipo === 'isolada'
+          ? 'Comandos aqui mexem na cópia de produção.'
+          : 'Comandos aqui mexem na pasta original.'
+      barra.appendChild(nota)
+      wrap.appendChild(barra)
+      terminalEl = renderTerminalView({ cwd: caminho })
+      wrap.appendChild(terminalEl)
+    }
+
+    function perguntarPasta(info) {
+      if (disposed) return
+      wrap.replaceChildren()
+      const box = document.createElement('div')
+      box.className = 'terminal-origin-ask'
+      const titulo = document.createElement('p')
+      titulo.className = 'terminal-origin-ask__titulo'
+      titulo.textContent = 'O servidor está parado. Em qual pasta você quer abrir o terminal?'
+      box.appendChild(titulo)
+
+      const opcoes = document.createElement('div')
+      opcoes.className = 'terminal-origin-ask__opcoes'
+      const originalBtn = document.createElement('button')
+      originalBtn.type = 'button'
+      originalBtn.className = 'btn btn--secondary terminal-origin-ask__btn'
+      originalBtn.append(
+        createFolderBadge({ tipo: 'original', caminho: project.directory })
+      )
+      originalBtn.addEventListener('click', () => abrirTerminal('original', project.directory))
+      const isoladaBtn = document.createElement('button')
+      isoladaBtn.type = 'button'
+      isoladaBtn.className = 'btn btn--secondary terminal-origin-ask__btn'
+      isoladaBtn.append(createFolderBadge({ tipo: 'isolada', caminho: info.snapshotDir }))
+      isoladaBtn.addEventListener('click', () => abrirTerminal('isolada', info.snapshotDir))
+      opcoes.append(originalBtn, isoladaBtn)
+      box.appendChild(opcoes)
+
+      const nota = document.createElement('p')
+      nota.className = 'terminal-origin-ask__nota'
+      nota.textContent =
+        'Na cópia isolada os comandos mexem na produção; na pasta original, no desenvolvimento.'
+      box.appendChild(nota)
+      wrap.appendChild(box)
+    }
+
+    ;(async () => {
+      let info = null
+      let running = false
+      try {
+        const [deployInfo, cmds, statuses] = await Promise.all([
+          window.api.deploy.getInfo(project.id),
+          window.api.commands.list(project.id),
+          window.api.processes.listStatuses()
+        ])
+        info = deployInfo
+        const ids = new Set(cmds.map((c) => c.id))
+        running = statuses.some(
+          (s) => ids.has(s.commandId) && (s.status === 'running' || s.status === 'starting')
+        )
+      } catch {
+        // Sem conseguir conferir, abre na original com o selo dizendo
+        // isso — nunca finge que é a cópia isolada.
+        info = null
+      }
+      if (disposed) return
+      const decisao = decidirPastaTerminal(info, running)
+      if (decisao.acao === 'perguntar' && info?.snapshotDir) {
+        perguntarPasta(info)
+      } else if (decisao.acao === 'abrir' && decisao.tipo === 'isolada' && info?.snapshotDir) {
+        abrirTerminal('isolada', info.snapshotDir)
+      } else {
+        abrirTerminal('original', project.directory)
+      }
+    })()
+
     return {
       element: wrap,
       // terminal-view.js already tears itself down (kills PTYs, disposes
       // xterm, unsubscribes) via its own internal MutationObserver the
       // moment `terminalEl` leaves the DOM — which happens naturally
       // when this wrapper is removed from tabBody (tab switch) or the
-      // whole section is replaced (leaving the project). No extra work
-      // needed here beyond letting that removal happen.
+      // whole section is replaced (leaving the project). `disposed`
+      // also stops the async folder resolution above from mounting a
+      // terminal (and spawning a PTY) after the tab already went away.
       dispose: () => {
-        terminalEl.remove()
+        disposed = true
+        terminalEl?.remove()
       }
     }
   }

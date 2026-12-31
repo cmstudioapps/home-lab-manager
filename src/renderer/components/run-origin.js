@@ -108,6 +108,28 @@ export function createFolderBadge(pasta) {
   return el
 }
 
+/**
+ * Em qual pasta a aba Terminal do projeto abre — mesma regra do botão
+ * do editor (decisão do Caio): servidor rodando manda (rodando na
+ * cópia isolada abre nela, rodando na original abre nela); parado
+ * pergunta qual, e a cópia só entra na pergunta se existir. Sem cópia
+ * não há o que perguntar: abre na original.
+ * @param {{ productionMode?: boolean, hasDeployment?: boolean }} info
+ * @param {boolean} running algum comando do projeto está no ar
+ * @returns {{ acao: 'abrir', tipo: 'isolada'|'original' } | { acao: 'perguntar' }}
+ */
+export function decidirPastaTerminal(info, running) {
+  const temCopia = Boolean(info?.hasDeployment)
+  if (running) {
+    // Rodando em modo produção só é possível com cópia aplicada (sem
+    // cópia o start é recusado); produção ligado sem cópia com algo
+    // no ar significa que subiu da original antes de ligar o modo.
+    return { acao: 'abrir', tipo: info?.productionMode && temCopia ? 'isolada' : 'original' }
+  }
+  if (temCopia) return { acao: 'perguntar' }
+  return { acao: 'abrir', tipo: 'original' }
+}
+
 /** Linha visual da frase: ícone + texto, cor distinta pra cópia isolada. */
 export function createRunOriginLine(info, running) {
   const { text, isolated } = fraseDePasta(info, running)
