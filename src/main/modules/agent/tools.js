@@ -32,8 +32,8 @@ import { paginarLinhas, outlineArquivo, buscarComContexto } from './file-read.js
 import { applyPackageJsonEdit, diffTexto, lerPackageJsonEditavel, planPackageJsonEdit } from './package-json-edit.js'
 import { SENSITIVE_TOOLS, wrapSensitiveTools } from './permission-gate.js'
 import {
-  criarERodarScriptNode, listarScriptsNode, editarScriptNode, apagarScriptNode,
-  validarNomeScript, validarCodigo, validarArgumentos, textoConfirmacao
+  criarERodarScriptNode, listarScriptsNode, listarScriptsResumo, editarScriptNode, apagarScriptNode,
+  validarNomeScript, validarCodigo, validarArgumentos, textoConfirmacao, checarReuso
 } from './node-script.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
@@ -497,6 +497,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         codigo: params?.codigo,
         argumentos: params?.argumentos,
         temporario: Boolean(ctx.scriptsTemporary),
+        criarOutroMesmoAssim: params?.criarOutroMesmoAssim === true,
         // Aprovação já aconteceu no portão, com código completo.
         confirm: async () => true
       })
@@ -506,8 +507,10 @@ ${result.saida}`
     },
 
     async listar_scripts_node() {
-      const nomes = await listarScriptsNode({ scriptsDir: ctx.scriptsDir })
-      return nomes.length ? json({ scriptsDaBoby: nomes }) : 'A Boby ainda não tem nenhum script dela neste projeto.'
+      const scripts = await listarScriptsResumo({ scriptsDir: ctx.scriptsDir })
+      return scripts.length
+        ? json({ scriptsDaBoby: scripts, regra: 'Antes de criar script novo, reutiliza ou edita um destes se já faz a mesma coisa. Duplicado é recusado.' })
+        : 'A Boby ainda não tem nenhum script dela neste projeto.'
     },
 
     async editar_script_node(params) {
@@ -517,6 +520,7 @@ ${result.saida}`
         scriptsDir: ctx.scriptsDir,
         nome: params?.nome,
         codigo: params?.codigo,
+        criarOutroMesmoAssim: params?.criarOutroMesmoAssim === true,
         confirm: async () => true
       })
       if (!result.aplicado) return 'O usuário NÃO aprovou a edição do script. Não insista.'
@@ -672,8 +676,11 @@ ${result.saida}`
         const argumentos = validarArgumentos(params?.argumentos)
         const { isolada } = vigente()
         const existentes = await listarScriptsNode({ scriptsDir: ctx.scriptsDir })
+        // Reuso: duplicado/parecido é recusado aqui, sem cartão,
+        // apontando o existente pra reutilizar/editar.
+        const avisoDuplicado = await checarReuso({ scriptsDir: ctx.scriptsDir, nome, codigo, criarOutroMesmoAssim: params?.criarOutroMesmoAssim === true, jaExiste: existentes.includes(nome) })
         return {
-          comando: textoConfirmacao({ nome, codigo, argumentos, jaExiste: existentes.includes(nome), temporario: Boolean(ctx.scriptsTemporary) }),
+          comando: textoConfirmacao({ nome, codigo, argumentos, jaExiste: existentes.includes(nome), temporario: Boolean(ctx.scriptsTemporary), avisoDuplicado }),
           titulo: 'O Boby quer criar e rodar este script Node:',
           pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
           senha: senhaPin()
@@ -688,8 +695,9 @@ ${result.saida}`
           return { erro: `Não existe script dela chamado ${nome}. Ela só edita os próprios scripts, na pasta dela — arquivo do projeto ela não edita.` }
         }
         const { isolada } = vigente()
+        const avisoDuplicado = await checarReuso({ scriptsDir: ctx.scriptsDir, nome, codigo, criarOutroMesmoAssim: params?.criarOutroMesmoAssim === true })
         return {
-          comando: `⚠ Editar script da Boby: ${nome} (pasta dela, fora do projeto)\n--- código completo novo ---\n${codigo}`,
+          comando: [`⚠ Editar script da Boby: ${nome} (pasta dela, fora do projeto)`, avisoDuplicado, '--- código completo novo ---', codigo].filter(Boolean).join('\n'),
           titulo: 'O Boby quer editar um script dela:',
           pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
           senha: senhaPin()
@@ -740,7 +748,8 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto
 - [[!editar_package_json:{"edicoes":[{"linha":5,"novoTexto":"  \"start\": \"node server.js\","}]}]] — ÚNICA escrita: package.json da pasta vigente, por linha (troca; "novoTexto":null apaga; {"inserirApos":5,"novoTexto":"..."} insere), nunca o arquivo inteiro; usuário confirma vendo o diff. Lê o arquivo antes pra acertar o número da linha
-- [[!criar_e_rodar_script_node:{"nome":"checar.js","codigo":"console.log('oi')"}]] — cria script Node na pasta DELA (fora do projeto, não se mistura) e roda na pasta vigente, sem shell, com timeout; código completo vai no cartão e o usuário aprova antes — negou, não grava nem roda. Roda com permissões do usuário: avise isso
-- [[!listar_scripts_node]] / [[!editar_script_node:{"nome":"checar.js","codigo":"..."}]] / [[!apagar_script_node:{"nome":"checar.js"}]] — só os scripts dela, com confirmação pra editar/apagar; arquivo do projeto ela NÃO edita nem apaga (única exceção: package.json por linha)
+- [[!listar_scripts_node]] — lista os scripts dela com resumo de 1 linha. REGRA DE REUSO: chama isto ANTES de criar qualquer script; se já tem um que faz a mesma coisa, reutiliza ele (criar_e_rodar com o mesmo nome/código) ou edita ele (editar_script_node) — NÃO cria outro arquivo pra mesma coisa
+- [[!criar_e_rodar_script_node:{"nome":"checar.js","codigo":"console.log('oi')"}]] — cria script Node na pasta DELA (fora do projeto, não se mistura) e roda na pasta vigente, sem shell, com timeout; código completo vai no cartão e o usuário aprova antes — negou, não grava nem roda. Roda com permissões do usuário: avise isso. Duplicado (código idêntico ou muito parecido com um existente, outro nome) é RECUSADO apontando o existente; "criarOutroMesmoAssim":true só quando é de verdade outra coisa, e o cartão avisa a pessoa. Teto de scripts guardados: passou dele, reutiliza/edita ou apaga obsoleto antes
+- [[!editar_script_node:{"nome":"checar.js","codigo":"..."}]] / [[!apagar_script_node:{"nome":"checar.js"}]] — só os scripts dela, com confirmação pra editar/apagar; apagar é pra script obsoleto/duplicado que não serve mais. Arquivo do projeto ela NÃO edita nem apaga (única exceção: package.json por linha)
 - [[!consultar_banco:{"onde":"original","banco":"dados.db","sql":"SELECT * FROM usuarios LIMIT 10"}]] — SOMENTE leitura
 `.trim()

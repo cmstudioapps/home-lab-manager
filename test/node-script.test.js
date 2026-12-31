@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  validarNomeScript, textoConfirmacao,
-  criarERodarScriptNode, listarScriptsNode, editarScriptNode, apagarScriptNode
+  validarNomeScript, textoConfirmacao, avaliarDuplicado, similaridadeCodigo,
+  criarERodarScriptNode, listarScriptsNode, listarScriptsResumo, editarScriptNode, apagarScriptNode, MAX_SCRIPTS
 } from '../src/main/modules/agent/node-script.js'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -125,4 +125,108 @@ test('fiação: tool, autônomo fora, selo, manual, prompt, scriptsDir fora do p
   assert.match(view, /Arquivos da Boby temporários/)
   assert.match(view, /setScriptsTemporary/)
   assert.match(textoConfirmacao({ nome: 'x.js', codigo: 'CODIGO', argumentos: [], jaExiste: false }), /código completo ---\nCODIGO/)
+})
+
+
+const CODIGO_GRANDE = `// confere o banco
+const fs = require('node:fs')
+const path = require('node:path')
+const arquivo = path.join(process.cwd(), 'dados.db')
+const stat = fs.statSync(arquivo)
+console.log('tamanho', stat.size)
+console.log('modificado', stat.mtime.toISOString())
+if (stat.size === 0) { console.log('banco vazio'); process.exit(1) }
+console.log('banco ok', arquivo)`
+
+test('reuso: idêntico com outro nome é recusado apontando o existente, sem cartão', async () => {
+  const { projeto, scriptsDir } = cenario()
+  await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar-banco.js', codigo: CODIGO_GRANDE, confirm: async () => true })
+  let cartao = false
+  await assert.rejects(
+    criarERodarScriptNode({
+      scriptsDir, cwd: projeto, nome: 'verificar-banco.js',
+      codigo: CODIGO_GRANDE.replace('// confere o banco', '// outra coisa'),
+      confirm: async () => { cartao = true; return true },
+      criarOutroMesmoAssim: true // idêntico nem com flag: reutiliza
+    }),
+    /já existe checar-banco\.js.*Reutiliza ele/
+  )
+  assert.equal(cartao, false)
+  assert.deepEqual(await listarScriptsNode({ scriptsDir }), ['checar-banco.js'])
+})
+
+test('reuso: muito parecido recusa; com flag cria e cartão avisa; mesmo nome é reuso', async () => {
+  const { projeto, scriptsDir } = cenario()
+  await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar-banco.js', codigo: CODIGO_GRANDE, confirm: async () => true })
+  const parecido = CODIGO_GRANDE.replace("'banco ok'", "'banco conferido'")
+  await assert.rejects(
+    criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar-banco2.js', codigo: parecido, confirm: async () => true }),
+    /quase a mesma coisa.*checar-banco\.js/
+  )
+  let texto = ''
+  const r = await criarERodarScriptNode({
+    scriptsDir, cwd: projeto, nome: 'checar-banco2.js', codigo: parecido,
+    criarOutroMesmoAssim: true, confirm: async (t) => { texto = t; return true }
+  })
+  assert.equal(r.aplicado, true)
+  assert.match(texto, /parecido com checar-banco\.js.*OUTRO arquivo/)
+  // Rodar o existente de novo (mesmo nome/código) nunca é duplicado.
+  const reuso = await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar-banco.js', codigo: CODIGO_GRANDE, confirm: async () => true })
+  assert.equal(reuso.aplicado, true)
+})
+
+test('reuso: código diferente cria normal; curtinho diferente não é duplicado; nome parecido avisa', async () => {
+  const { projeto, scriptsDir } = cenario()
+  await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar.js', codigo: "console.log('oi')", confirm: async () => true })
+  const outro = await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'ola.js', codigo: "console.log('ola mundo')", confirm: async () => true })
+  assert.equal(outro.aplicado, true)
+  let texto = ''
+  await criarERodarScriptNode({
+    scriptsDir, cwd: projeto, nome: 'checar2.js',
+    codigo: "const http = require('node:http'); http.get('http://127.0.0.1:3000', (res) => console.log(res.statusCode))",
+    confirm: async (t) => { texto = t; return true }
+  })
+  assert.match(texto, /já existe checar\.js.*nome parecido/)
+  assert.equal(avaliarDuplicado({ nome: 'x.js', codigo: 'console.log(1)', existentes: [{ nome: 'y.js', codigo: 'console.log(2)' }] }), null)
+  assert.ok(similaridadeCodigo(CODIGO_GRANDE, CODIGO_GRANDE) === 1)
+})
+
+test('reuso: editar até virar cópia de outro é recusado; listar traz resumo', async () => {
+  const { projeto, scriptsDir } = cenario()
+  await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'checar-banco.js', codigo: CODIGO_GRANDE, confirm: async () => true })
+  await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'outro.js', codigo: "console.log('outro')", confirm: async () => true })
+  await assert.rejects(
+    editarScriptNode({ scriptsDir, nome: 'outro.js', codigo: CODIGO_GRANDE, confirm: async () => true }),
+    /já existe checar-banco\.js/
+  )
+  const lista = await listarScriptsResumo({ scriptsDir })
+  assert.deepEqual(lista.map((x) => x.nome), ['checar-banco.js', 'outro.js'])
+  assert.equal(lista[0].resumo, 'confere o banco')
+  assert.ok(lista[0].linhas >= 8)
+})
+
+test('reuso: teto de scripts guardados barra novo, reuso continua', async () => {
+  const { projeto, scriptsDir } = cenario()
+  const { mkdirSync } = await import('node:fs')
+  mkdirSync(scriptsDir, { recursive: true })
+  for (let i = 0; i < MAX_SCRIPTS; i++) {
+    writeFileSync(path.join(scriptsDir, `s${i}.js`), `console.log('script numero ${i} bem diferente dos outros ${'x'.repeat(i + 1)}')`)
+  }
+  await assert.rejects(
+    criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 'novo.js', codigo: "console.log('novo')", confirm: async () => true }),
+    /teto.*apaga um obsoleto/
+  )
+  const reuso = await criarERodarScriptNode({ scriptsDir, cwd: projeto, nome: 's0.js', codigo: "console.log('script numero 0 bem diferente dos outros x')", confirm: async () => true })
+  assert.equal(reuso.aplicado, true)
+})
+
+test('fiação reuso: descritor recusa antes do cartão, manual/prompt/docs ensinam', () => {
+  const tools = readFileSync(path.join(root, 'src/main/modules/agent/tools.js'), 'utf8')
+  const service = readFileSync(path.join(root, 'src/main/modules/agent/service.js'), 'utf8')
+  const manual = readFileSync(path.join(root, 'manual/boby.md'), 'utf8')
+  assert.match(tools, /checarReuso\(\{ scriptsDir: ctx\.scriptsDir/)
+  assert.match(tools, /REGRA DE REUSO: chama isto ANTES de criar/)
+  assert.match(service, /antes de criar, lista os seus/)
+  assert.match(manual, /Reuso, sempre primeiro/)
+  assert.match(manual, /criarOutroMesmoAssim/)
 })

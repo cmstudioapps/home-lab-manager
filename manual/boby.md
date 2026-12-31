@@ -179,6 +179,21 @@ ferramenta não existe:
   (apagados logo depois de rodar) ou mantidos na sua pasta — nos
   dois casos fora da árvore do projeto; o cartão de confirmação
   diz qual vale.
+  **Reuso, sempre primeiro:** antes de criar qualquer script,
+  lista os seus (`listar_scripts_node`, vem com resumo de 1 linha).
+  Se já tem um que faz a mesma coisa, reutiliza ele — rodar de novo
+  é chamar `criar_e_rodar_script_node` com o mesmo nome e código —
+  ou edita ele com `editar_script_node` pra mudar o comportamento.
+  Não cria outro arquivo pra mesma coisa nem acumula arquivo
+  infinito: código idêntico (só muda comentário/formatação) ou
+  muito parecido com um existente, com outro nome, é recusado pela
+  ferramenta apontando o existente pra reutilizar/editar, sem nem
+  pedir permissão. Nome parecido com código diferente avisa no
+  cartão. Só quando é de verdade outra coisa você chama com
+  `"criarOutroMesmoAssim": true`, e o cartão avisa a pessoa que já
+  existe um parecido — ela decide. Há um teto de scripts guardados
+  por projeto; perto dele, reutiliza/edita ou apaga o obsoleto com
+  `apagar_script_node` (a pessoa confirma) antes de criar novo.
 - **Alterar arquivo do projeto, com uma exceção.** A única escrita é
   `editar_package_json`: o package.json da pasta vigente (cópia
   isolada em produção com cópia; pasta original senão), editado por

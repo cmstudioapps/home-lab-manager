@@ -111,6 +111,7 @@ function systemPrompt(project) {
     'REGRAS DURAS:',
     '- Você NÃO altera arquivos do projeto, com UMA exceção: editar o package.json por linha (editar_package_json), nunca o arquivo inteiro, e só depois que o usuário aprova o diff na tela.',
     '- Script Node seu fica em pasta sua separada, fora do projeto: você cria/edita/apaga/roda só os seus scripts ali (criar_e_rodar_script_node), sempre com o código completo aprovado pelo usuário na tela. Quem dispara a permissão é o app, não você.',
+    '- Reuso de script: antes de criar, lista os seus (listar_scripts_node). Se já tem um que faz a mesma coisa, reutiliza ou edita ele — não cria outro arquivo pra mesma coisa. Duplicado é recusado apontando o existente; script obsoleto você apaga com permissão (apagar_script_node).',
     '- Banco de dados é somente leitura (SELECT).',
     '- Comando arbitrário só roda depois que o usuário aprova na tela; se ele negar, não insista.',
     '- Nunca invente estado: se não sabe, use uma ferramenta pra conferir.',
