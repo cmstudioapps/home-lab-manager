@@ -48,7 +48,7 @@ import {
   isInside,
   isValidSnapshotId
 } from './filter.js'
-import { decideProductionDbAction, placeProductionDb, backupProductionDb } from './production-db.js'
+import { decideProductionDbAction, placeProductionDb, backupProductionDb, planRollbackProductionDb, removeDbFiles } from './production-db.js'
 
 export { COPY_FILTER_VERSION, buildCopyFilter, isInside } from './filter.js'
 
@@ -108,7 +108,11 @@ function isSafeExtraName(name) {
 // beside it (outside the snapshot, so it never pollutes the frozen
 // code or the pending-changes fingerprint). The designated production
 // db snapshot lives INSIDE each code snapshot at its project-relative
-// path, so rolling back restores code and db from the same moment.
+// path. Rollback is CODE-ONLY by default: the current production db
+// is preserved into the restored snapshot, exactly like re-applying.
+// Restoring the old db together only happens with the person's
+// explicit acceptance (options.restoreProductionDb === true) —
+// rolling code back must never silently rewind production data.
 // Rollback itself moves the current snapshot into history first, so
 // even the state you rolled away from (including db writes made since
 // that deploy) stays recoverable by rolling forward again.
@@ -181,7 +185,7 @@ async function pruneHistory(projectId) {
  * Moves the current snapshot (if any) into history under its own meta,
  * so the state being replaced is never destroyed by deploy/rollback.
  */
-async function archiveCurrent(projectId) {
+async function archiveCurrent(projectId, { avoidId = null } = {}) {
   const currentDir = currentSnapshotDir(projectId)
   if (!fsSync.existsSync(currentDir)) return null
   const meta = readMetaSync(currentMetaPath(projectId)) || {
@@ -191,7 +195,7 @@ async function archiveCurrent(projectId) {
   }
   // meta.id fora do formato (adulterado/corrompido) nunca vira caminho
   // de rm/rename: arquiva com um id novo gerado aqui.
-  if (!isValidSnapshotId(meta.id)) meta.id = newSnapshotId()
+  if (!isValidSnapshotId(meta.id) || meta.id === avoidId) meta.id = newSnapshotId()
   const entryDir = historyEntryDir(projectId, meta.id)
   await fs.rm(entryDir, { recursive: true, force: true })
   await fs.mkdir(entryDir, { recursive: true })
@@ -237,14 +241,21 @@ function withProjectDeployLock(projectId, fn) {
  * Rolls back to a previous snapshot (the newest in history when no
  * snapshotId is given): current goes to history first (reversible),
  * then the chosen snapshot becomes current with the same rename swap
- * deploy uses. Code and its designated-db snapshot travel together.
- * Refused while commands run, exactly like deploy.
+ * deploy uses. Refused while commands run, exactly like deploy.
+ *
+ * Banco de produção: por padrão o rollback é SÓ CÓDIGO — o banco
+ * atual é preservado dentro do snapshot restaurado (cópia WAL-safe
+ * preparada ANTES da troca; se ela falhar, nada é trocado). Voltar o
+ * banco daquela versão junto só com aceite explícito da pessoa
+ * (options.restoreProductionDb === true), porque dado gravado depois
+ * daquela versão sai da produção ativa.
  */
-export function rollback(projectId, snapshotId, deps) {
-  return withProjectDeployLock(projectId, () => rollbackLocked(projectId, snapshotId, deps))
+export function rollback(projectId, snapshotId, deps, options = {}) {
+  return withProjectDeployLock(projectId, () => rollbackLocked(projectId, snapshotId, deps, options))
 }
 
-async function rollbackLocked(projectId, snapshotId, { listProjectCommandStatuses }) {
+async function rollbackLocked(projectId, snapshotId, { listProjectCommandStatuses }, options = {}) {
+  const restoreProductionDb = options?.restoreProductionDb === true
   assertNotRunning(listProjectCommandStatuses, projectId, 'voltar no tempo')
   const history = await listHistory(projectId)
   if (history.length === 0) {
@@ -258,28 +269,99 @@ async function rollbackLocked(projectId, snapshotId, { listProjectCommandStatuse
   const targetSnapshot = path.join(entryDir, 'snapshot')
   if (!fsSync.existsSync(targetSnapshot)) throw new Error('Versão anterior não encontrada.')
 
-  await archiveCurrent(projectId)
-  await fs.rename(targetSnapshot, currentSnapshotDir(projectId))
-  // Extras da versão alvo voltam a ser irmãs do snapshot. Extra que
-  // só existia na versão arquivada já saiu daqui com ela.
-  for (const extra of target.extraFolders || []) {
-    if (!isSafeExtraName(extra?.name)) continue
-    const src = path.join(entryDir, 'extras', extra.name)
-    if (!fsSync.existsSync(src)) continue
-    await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
-    await fs.rename(src, extraFolderDir(projectId, extra.name))
+  // Banco: onde está o de produção vigente e onde estava o da versão
+  // alvo. Meta apontando pra fora do snapshot é recusado antes de
+  // qualquer troca — esse caminho vira leitura/remoção.
+  const currentDb = currentProductionDb(projectId)
+  const targetRelativePath = target.productionDbRelativePath ?? null
+  const targetDbPath = targetRelativePath ? path.join(targetSnapshot, targetRelativePath) : null
+  if (targetDbPath && !isInside(targetSnapshot, targetDbPath)) {
+    throw new Error('O registro da versão anterior aponta o banco de produção pra fora da cópia isolada. Voltar foi recusado pra não tocar em arquivo fora dela.')
   }
-  await fs.rm(entryDir, { recursive: true, force: true })
-  await writeMeta(currentMetaPath(projectId), target)
-  await pruneHistory(projectId)
+  const plan = planRollbackProductionDb({
+    restoreConfirmed: restoreProductionDb,
+    currentRelativePath: currentDb.deployedRelativePath,
+    hasCurrentCopy: currentDb.hasProductionCopy,
+    targetRelativePath
+  })
 
-  const db = getDb()
-  db.prepare(
-    `UPDATE projects SET last_deployed_at = @deployedAt,
-       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
-  ).run({ projectId, deployedAt: target.deployedAt })
+  // Preservar: cópia WAL-safe do banco atual preparada ANTES de
+  // arquivar/trocar. Se falhar, o rollback aborta com a produção
+  // intacta — nunca troca o código e descobre depois que o banco
+  // atual se perdeu. O original continua no snapshot arquivado
+  // (reversível), aqui vai só uma cópia consistente.
+  const rootDir = projectDeployDir(projectId)
+  const preservedTmp = plan.action === 'preserve'
+    ? path.join(rootDir, `_tmp-rollback-db-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.db`)
+    : null
+  try {
+    if (preservedTmp) await backupDbFile(currentDb.productionDbPath, preservedTmp)
 
-  return { ...getProjectDeploySettings(projectId), rolledBackTo: target }
+    await archiveCurrent(projectId, { avoidId: target.id })
+    await fs.rename(targetSnapshot, currentSnapshotDir(projectId))
+    // Extras da versão alvo voltam a ser irmãs do snapshot. Extra que
+    // só existia na versão arquivada já saiu daqui com ela.
+    for (const extra of target.extraFolders || []) {
+      if (!isSafeExtraName(extra?.name)) continue
+      const src = path.join(entryDir, 'extras', extra.name)
+      if (!fsSync.existsSync(src)) continue
+      await fs.rm(extraFolderDir(projectId, extra.name), { recursive: true, force: true })
+      await fs.rename(src, extraFolderDir(projectId, extra.name))
+    }
+    await fs.rm(entryDir, { recursive: true, force: true })
+
+    // Banco dentro do snapshot restaurado, conforme o plano:
+    // restore = o da versão alvo já veio junto; preserve = entra a
+    // cópia do atual (sidecars velhos da versão alvo saem antes, pra
+    // WAL de outra época não ser reaplicado); remove-target = sem
+    // cópia atual, o banco antigo não ressuscita sozinho.
+    const restoredMeta = { ...target }
+    if (plan.action === 'preserve') {
+      const destPath = path.join(currentSnapshotDir(projectId), plan.destRelativePath)
+      if (!isInside(currentSnapshotDir(projectId), destPath)) {
+        throw new Error('O registro da versão aplicada aponta o banco de produção pra fora da cópia isolada.')
+      }
+      await fs.mkdir(path.dirname(destPath), { recursive: true })
+      await removeDbFiles(destPath)
+      if (targetRelativePath && targetRelativePath !== plan.destRelativePath) {
+        await removeDbFiles(path.join(currentSnapshotDir(projectId), targetRelativePath))
+      }
+      await fs.rename(preservedTmp, destPath)
+      restoredMeta.hasProductionDb = true
+      restoredMeta.productionDbRelativePath = plan.destRelativePath
+      restoredMeta.productionDbAction = 'preserve-rollback'
+    } else if (plan.action === 'remove-target') {
+      if (targetRelativePath) {
+        await removeDbFiles(path.join(currentSnapshotDir(projectId), targetRelativePath))
+      }
+      if (currentDb.deployedRelativePath && currentDb.deployedRelativePath !== targetRelativePath) {
+        await removeDbFiles(path.join(currentSnapshotDir(projectId), currentDb.deployedRelativePath))
+      }
+      restoredMeta.hasProductionDb = false
+      restoredMeta.productionDbRelativePath = null
+      restoredMeta.productionDbAction = 'preserve-rollback'
+    } else {
+      restoredMeta.productionDbAction = 'restore-rollback'
+    }
+    restoredMeta.rollbackRestoredDb = plan.action === 'restore'
+    await writeMeta(currentMetaPath(projectId), restoredMeta)
+    await pruneHistory(projectId)
+
+    const db = getDb()
+    db.prepare(
+      `UPDATE projects SET last_deployed_at = @deployedAt,
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
+    ).run({ projectId, deployedAt: target.deployedAt })
+
+    return {
+      ...getProjectDeploySettings(projectId),
+      rolledBackTo: target,
+      rollbackRestoredDb: plan.action === 'restore',
+      productionDbPreserved: plan.action !== 'restore'
+    }
+  } finally {
+    if (preservedTmp) await fs.rm(preservedTmp, { force: true }).catch(() => {})
+  }
 }
 
 export function hasDeployment(projectId) {

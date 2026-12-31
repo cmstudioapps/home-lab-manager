@@ -22,14 +22,14 @@ test('deploy: cleanup _tmp em finally e lock por projeto em deploy/rollback', ()
   const src = read('src/main/modules/deploy/service.js')
   assert.match(src, /\} finally \{\n\s+await fs\.rm\(tmpDir/)
   assert.match(src, /export function deploy\(projectId, deps, options = \{\}\) \{\n\s+return withProjectDeployLock/)
-  assert.match(src, /export function rollback\(projectId, snapshotId, deps\) \{\n\s+return withProjectDeployLock/)
+  assert.match(src, /export function rollback\(projectId, snapshotId, deps, options = \{\}\) \{\n\s+return withProjectDeployLock/)
 })
 
 test('deploy: meta.id validado em archive/prune/listHistory', () => {
   const src = read('src/main/modules/deploy/service.js')
   assert.match(src, /if \(!isValidSnapshotId\(entry\.name\)\) continue/)
   assert.match(src, /if \(!isValidSnapshotId\(meta\.id\)\) continue/)
-  assert.match(src, /if \(!isValidSnapshotId\(meta\.id\)\) meta\.id = newSnapshotId\(\)/)
+  assert.match(src, /if \(!isValidSnapshotId\(meta\.id\) \|\| meta\.id === avoidId\) meta\.id = newSnapshotId\(\)/)
 })
 
 test('deploy: settings no meta e troca de banco designado gera pendência', () => {

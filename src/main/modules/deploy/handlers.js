@@ -98,10 +98,21 @@ return deployService.getDeployInfo(projectId)
       return deployService.listHistory(projectId)
     },
 
-    'deploy:rollback': async (_event, projectId, snapshotId) => {
+    // options.restoreProductionDb só vem do botão separado "Voltar
+    // código e banco", com aviso de perda. Sem ele (padrão), rollback
+    // é só código e o banco de produção atual é preservado.
+    'deploy:rollback': async (_event, projectId, snapshotId, options) => {
       assertPositiveInteger(projectId, 'projectId')
       assertOptionalString(snapshotId, 'snapshotId')
-      return deployService.rollback(projectId, snapshotId ?? null, { listProjectCommandStatuses })
+      if (options !== undefined && options !== null && typeof options !== 'object') {
+        throw new Error('options precisa ser um objeto')
+      }
+      if (options?.restoreProductionDb !== undefined) {
+        assertBoolean(options.restoreProductionDb, 'restoreProductionDb')
+      }
+      return deployService.rollback(projectId, snapshotId ?? null, { listProjectCommandStatuses }, {
+        restoreProductionDb: options?.restoreProductionDb === true
+      })
     },
 
     'deploy:openSnapshot': async (_event, projectId) => {

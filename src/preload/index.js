@@ -290,7 +290,7 @@ const api = {
     hasPendingChanges: (projectId) => invoke('deploy:hasPendingChanges', projectId),
     run: (projectId, options) => invoke('deploy:run', projectId, options ?? null),
     listHistory: (projectId) => invoke('deploy:listHistory', projectId),
-    rollback: (projectId, snapshotId) => invoke('deploy:rollback', projectId, snapshotId),
+    rollback: (projectId, snapshotId, options) => invoke('deploy:rollback', projectId, snapshotId, options ?? null),
     exportFolder: (projectId, projectName) => invoke('deploy:exportFolder', projectId, projectName),
     openSnapshot: (projectId) => invoke('deploy:openSnapshot', projectId)
   },

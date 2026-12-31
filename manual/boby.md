@@ -135,13 +135,17 @@ destino (cópia isolada). Se ela negar, não insista.
 
 ## rollback
 
-> Resumo: Cada aplicar guarda a versão anterior (até 5 versões no histórico, aba Produção → Versões anteriores). "Voltar pra esta versão" restaura código e banco de produção daquele momento; a versão atual também fica guardada, então dá pra voltar pra frente depois. Pare o servidor antes. Você pode voltar com voltar_versao, com confirmação da pessoa na tela.
+> Resumo: Cada aplicar guarda a versão anterior (até 5 versões no histórico, aba Produção → Versões anteriores). "Voltar pra esta versão" por padrão restaura SÓ o código e PRESERVA o banco de produção atual — rollback do banco é desativado por padrão. Voltar o banco junto só se a pessoa aceitar explicitamente na opção separada (dado gravado depois daquela versão sai da produção ativa). A versão atual também fica guardada, então dá pra voltar pra frente depois. Pare o servidor antes. Você pode voltar com voltar_versao, com confirmação da pessoa na tela.
 
 Rollback aqui se chama "voltar no tempo": na aba Produção, cada versão
 anterior mostra quando foi aplicada e o que ela guarda (código, banco
-de produção se houver, pastas extras). Voltar restaura o conjunto
-inteiro daquela versão — não mistura código de uma com banco de
-outra.
+daquela versão se houver, pastas extras). Por padrão voltar restaura
+SÓ o código (e as pastas extras) e preserva o banco de produção
+atual — igual aplicar. O banco daquela versão só volta junto se a
+pessoa escolher explicitamente "Voltar código e banco" na confirmação
+(na sua ferramenta, {"voltarBancoJunto":true}, só quando ela pedir o
+banco também); aí o que foi gravado depois daquela versão sai da
+produção ativa. Na dúvida, rollback é só código.
 
 A versão que estava vigente não se perde: ela entra no histórico, e
 voltar pra frente é só escolher ela de novo. O histórico guarda as 5
@@ -320,8 +324,10 @@ Como dado se comporta no aplicar:
   Aplicar código preserva essa cópia; o arquivo da pasta original
   nunca volta por cima sem confirmação explícita da pessoa na aba
   Produção, com backup antes. Limpar o seletor também não apaga a
-  cópia preservada. No rollback, código e banco daquela versão
-  voltam juntos (a versão atual fica guardada no histórico).
+  cópia preservada. No rollback, por padrão só o código volta e o
+  banco de produção atual é preservado; o banco daquela versão só
+  volta junto com aceite explícito da pessoa (a versão atual fica
+  guardada no histórico).
 
 Se a pessoa quer o dado atual de produção, o caminho é baixar o banco
 da cópia isolada — não o da pasta original, que pode ser dado de

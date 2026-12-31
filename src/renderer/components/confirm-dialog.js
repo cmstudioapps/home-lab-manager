@@ -13,16 +13,23 @@ import { createModal } from './modal.js'
  *   message: string,
  *   confirmLabel?: string,
  *   cancelLabel?: string,
- *   danger?: boolean
+ *   danger?: boolean,
+ *   extraLabel?: string,
+ *   extraDanger?: boolean
  * }} options
- * @returns {Promise<boolean>} resolves true if confirmed, false if cancelled/dismissed
+ * @returns {Promise<boolean|'extra'>} true if confirmed, false if
+ *   cancelled/dismissed, 'extra' if the separate extra action (when
+ *   extraLabel is given) was chosen. Enter always means the main
+ *   confirm — the extra action is never the accidental default.
  */
 export function confirmAction({
   title,
   message,
   confirmLabel = 'Confirmar',
   cancelLabel = 'Cancelar',
-  danger = false
+  danger = false,
+  extraLabel = null,
+  extraDanger = false
 }) {
   return new Promise((resolve) => {
     let settled = false
@@ -61,6 +68,19 @@ export function confirmAction({
     confirmBtn.textContent = confirmLabel
 
     actions.appendChild(cancelBtn)
+    if (extraLabel) {
+      const extraBtn = document.createElement('button')
+      extraBtn.type = 'button'
+      extraBtn.className = extraDanger
+        ? 'btn btn--secondary confirm-dialog__btn--extra-danger'
+        : 'btn btn--secondary'
+      extraBtn.textContent = extraLabel
+      extraBtn.addEventListener('click', () => {
+        settle('extra')
+        modal.close()
+      })
+      actions.appendChild(extraBtn)
+    }
     actions.appendChild(confirmBtn)
     body.appendChild(actions)
 

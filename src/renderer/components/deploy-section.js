@@ -228,7 +228,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
     <div class="section-title-row">
       <div>
         <div class="section-title">Versões anteriores</div>
-        <div class="section-hint">Voltar no tempo restaura código e banco daquela versão. A versão atual também fica guardada, dá pra voltar pra frente.</div>
+        <div class="section-hint">Voltar no tempo restaura só o código e preserva o banco de produção atual. Voltar o banco junto só se você aceitar na opção separada. A versão atual também fica guardada, dá pra voltar pra frente.</div>
       </div>
     </div>
   `
@@ -495,22 +495,37 @@ export function createDeploySection({ project, loadDataFileTree }) {
       const hint = document.createElement('div')
       hint.className = 'settings-row__hint'
       const parts = ['Código']
-      if (entry.hasProductionDb) parts.push('banco de produção')
+      if (entry.hasProductionDb) parts.push('banco daquela versão (só volta se você aceitar)')
       if (entry.extraFolders?.length) parts.push(`pastas extras (${entry.extraFolders.map((e) => `../${e.name}`).join(', ')})`)
       hint.textContent = parts.join(' + ')
       texts.append(when, hint)
       const btn = createButton({ label: 'Voltar pra esta versão', variant: 'secondary', icon: icon('refreshCw') })
       btn.addEventListener('click', async () => {
-        const ok = await confirmAction({
+        // Padrão: rollback SÓ do código, banco de produção atual
+        // preservado. Voltar o banco junto é opção separada, com
+        // aviso de que dado gravado depois daquela versão sai da
+        // produção ativa — nunca é o padrão nem o Enter.
+        const temBanco = Boolean(entry.hasProductionDb || lastInfo?.productionDb?.hasProductionCopy)
+        const choice = await confirmAction({
           title: 'Voltar no tempo?',
-          message: `O projeto volta pra versão de ${formatDateTime(entry.deployedAt)} (código${entry.hasProductionDb ? ' e banco' : ''}). A versão atual fica guardada no histórico. Pare o servidor antes.`,
-          confirmLabel: 'Voltar pra esta versão'
+          message: temBanco
+            ? `O código volta pra versão de ${formatDateTime(entry.deployedAt)}.\n\nPor padrão o banco de produção ATUAL é preservado — nenhum dado gravado em produção se perde.\n\nSó se você escolher "Voltar código e banco" o banco também volta pra aquela época, e o que foi gravado depois dela sai da produção ativa (a versão atual fica guardada no histórico, dá pra voltar pra frente).\n\nPare o servidor antes.`
+            : `O projeto volta pra versão de ${formatDateTime(entry.deployedAt)}. A versão atual fica guardada no histórico. Pare o servidor antes.`,
+          confirmLabel: temBanco ? 'Voltar só o código (banco preservado)' : 'Voltar pra esta versão',
+          extraLabel: temBanco ? 'Voltar código e banco' : null,
+          extraDanger: true
         })
-        if (!ok || busy) return
+        if (!choice || busy) return
+        const restoreDb = choice === 'extra'
         setBusy(true, 'Voltando…')
         try {
-          await window.api.deploy.rollback(project.id, entry.id)
-          showToast({ title: 'Voltou no tempo', text: `Agora vale a versão de ${formatDateTime(entry.deployedAt)}.` })
+          await window.api.deploy.rollback(project.id, entry.id, { restoreProductionDb: restoreDb })
+          showToast({
+            title: 'Voltou no tempo',
+            text: restoreDb
+              ? `Código e banco da versão de ${formatDateTime(entry.deployedAt)} valem agora.`
+              : `Código da versão de ${formatDateTime(entry.deployedAt)} vale agora; banco de produção atual preservado.`
+          })
         } catch (err) {
           showToast({ title: 'Não foi possível voltar', text: err?.message || 'Tente novamente.', variant: 'warn' })
         } finally {

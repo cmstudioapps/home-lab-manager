@@ -44,7 +44,15 @@ textarea:focus-visible,
 .confirm-dialog__actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* Separate destructive alternative (ex.: rollback código+banco):
+   visível, mas nunca o botão principal nem o Enter. */
+.confirm-dialog__btn--extra-danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
 }
 
 /* Destructive confirm action — same `.btn--primary` base (padding,

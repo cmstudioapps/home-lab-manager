@@ -58,6 +58,33 @@ export function decideProductionDbAction({
   return { action: 'preserve' }
 }
 
+/** Sidecars do SQLite em WAL: acompanham o banco, nunca ficam órfãos. */
+export const DB_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal']
+
+/**
+ * Decide o que o ROLLBACK faz com o banco de produção (Caio,
+ * 2026-12-31): voltar o banco junto só com aceite explícito da
+ * pessoa; sem aceite, rollback é só código e o banco de produção
+ * ATUAL é preservado — igual o aplicar faz. Sem cópia atual, o
+ * banco da versão antiga também não ressuscita sozinho.
+ */
+export function planRollbackProductionDb({ restoreConfirmed, currentRelativePath, hasCurrentCopy, targetRelativePath }) {
+  if (restoreConfirmed === true) return { action: 'restore', destRelativePath: targetRelativePath ?? null }
+  if (hasCurrentCopy && currentRelativePath) {
+    return { action: 'preserve', destRelativePath: currentRelativePath }
+  }
+  return { action: 'remove-target', destRelativePath: null }
+}
+
+/** Apaga um banco e seus sidecars WAL (arquivo ausente é ok). */
+export async function removeDbFiles(dbPath) {
+  if (!dbPath) return
+  await fs.rm(dbPath, { force: true })
+  for (const suffix of DB_SIDECAR_SUFFIXES) {
+    await fs.rm(`${dbPath}${suffix}`, { force: true })
+  }
+}
+
 /**
  * Coloca o banco certo dentro do snapshot novo, na posição relativa
  * que o código espera. preserve copia DA CÓPIA DE PRODUÇÃO atual;

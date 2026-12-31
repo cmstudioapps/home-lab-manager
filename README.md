@@ -82,9 +82,13 @@ desenvolvimento. Só entram marcando *"Trazer arquivos JSON no deploy"*
   o que aplicar; sem pendência, mostra **"✓ Tudo aplicado"**.
   Pendência é detectada pelo conteúdo dos arquivos, não só pela data.
 - **Histórico**: cada aplicar guarda a versão anterior — até **5
-  versões**. *"Voltar pra esta versão"* restaura código, pastas extras
-  e banco daquele momento juntos; a versão atual também fica guardada,
-  então dá para voltar para frente depois.
+  versões**. *"Voltar pra esta versão"* por padrão restaura **só o
+  código** (e as pastas extras) e **preserva o banco de produção
+  atual** — rollback do banco é desativado por padrão. Voltar o banco
+  daquela versão junto só na opção separada *"Voltar código e banco"*,
+  com aviso de que o que foi gravado depois dela sai da produção
+  ativa. A versão atual também fica guardada, então dá para voltar
+  para frente depois.
 - **Banco de produção preservado**: o arquivo escolhido no seletor da
   aba Produção é só a **semente** — copiado na primeira aplicação.
   Depois disso, quem vale é a cópia de produção, onde o servidor no ar

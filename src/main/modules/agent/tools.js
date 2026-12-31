@@ -419,7 +419,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         copiaAplicadaEm: settings.lastDeployedAt,
         ...(await pastasExtrasInfo(projectId)),
         temAlteracaoPendente: await deploy.hasPendingChanges(projectId).catch(() => null),
-        versoesAnteriores: (await deploy.listHistory(projectId)).map((h) => ({ id: h.id, aplicadaEm: h.deployedAt }))
+        versoesAnteriores: (await deploy.listHistory(projectId)).map((h) => ({ id: h.id, aplicadaEm: h.deployedAt, temBancoDaquelaVersao: Boolean(h.hasProductionDb) }))
       })
     },
 
@@ -431,10 +431,15 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async voltar_versao(params) {
+      // Padrão: só código, banco de produção preservado. Banco junto
+      // só se voltarBancoJunto === true E a pessoa aceitar no cartão
+      // (o descritor mostra o aviso de perda antes).
       const result = await deploy.rollback(projectId, params?.snapshotId ?? null, {
         listProjectCommandStatuses: () => listCommands(projectId).map((c) => processManager.status(c.id).status)
-      })
-      return `Voltei pra versão anterior. ${json(result ?? {})}`
+      }, { restoreProductionDb: params?.voltarBancoJunto === true })
+      return result?.rollbackRestoredDb
+        ? `Voltei código e banco pra versão anterior, como a pessoa aceitou no cartão. ${json(result ?? {})}`
+        : `Voltei só o código pra versão anterior; banco de produção atual preservado. ${json(result ?? {})}`
     },
 
     async porta_uptime(params) {
@@ -629,7 +634,9 @@ ${result.saida}`
       senha: senhaPin()
     }),
     voltar_versao: (params) => ({
-      comando: `Voltar a cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback)`,
+      comando: params?.voltarBancoJunto === true
+        ? `⚠ Voltar CÓDIGO E BANCO da cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback). O banco de produção também volta pra aquela época: o que foi gravado depois dela sai da produção ativa (a versão atual fica guardada no histórico). Só permita se é isso mesmo que você quer.`
+        : `Voltar só o CÓDIGO da cópia isolada pra versão anterior${params?.snapshotId ? ` (${params.snapshotId})` : ''} (rollback). O banco de produção atual é PRESERVADO — nenhum dado gravado em produção se perde.`,
       titulo: 'O Boby quer voltar a versão:',
       pasta: pastaInfo(project, 'isolada'),
       senha: senhaPin()
@@ -743,7 +750,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!ultimo_erro]] — linhas de erro recentes + estado (pra explicar o que quebrou)
 - [[!pendencias_aplicar]] — tem alteração esperando aplicar? pastas extras (../siteweb) e sugestões? versões anteriores?
 - [[!aplicar_alteracoes]] — aplica na cópia isolada; usuário confirma na tela
-- [[!voltar_versao]] — rollback da cópia; usuário confirma na tela
+- [[!voltar_versao]] — rollback SÓ do código da cópia, banco de produção atual preservado (padrão); usuário confirma na tela. Banco junto só com {"voltarBancoJunto":true} e só quando a pessoa pedir explicitamente voltar o banco também — o cartão avisa que dado gravado depois daquela versão sai da produção ativa. Na dúvida, NÃO mande voltarBancoJunto
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto
