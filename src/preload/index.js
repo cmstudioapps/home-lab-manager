@@ -330,7 +330,8 @@ const api = {
     unlockWithPin: (pin) => invoke('facelock:unlockWithPin', pin),
     enroll: (name, frames) => invoke('facelock:enroll', name, frames),
     removePerson: (id) => invoke('facelock:removePerson', id),
-    verify: (frame) => invoke('facelock:verify', frame)
+    verify: (frame) => invoke('facelock:verify', frame),
+    checkPosition: (frame) => invoke('facelock:checkPosition', frame)
   },
   internet: {
     // Internet nativa: usuário só fala com o Home Lab. Token do

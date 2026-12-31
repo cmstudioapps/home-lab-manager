@@ -234,23 +234,59 @@ function mensagemFalha(motivo) {
     case 'below-threshold': return 'Rosto alinhado, mas não reconhecido. Mais luz ou use o PIN.'
     case 'ambiguo': return 'Rosto parecido com mais de uma pessoa cadastrada. Aproxime mais ou use o PIN.'
     case 'invalid-image': return 'Não consegui ler a imagem da câmera. Tente de novo ou use o PIN.'
+    case 'modelo-indisponivel': return 'O reconhecimento facial não carregou neste computador. Use o PIN e confira a instalação.'
+    case 'ok': return 'Rosto no lugar certo. Pode capturar.'
     default: return 'Não consegui reconhecer agora. Tente de novo ou use o PIN.'
   }
 }
 
 /** Posição primeiro (estimarIdade): sucesso do buscarRosto não traz box. */
+// Erro de motor (sensive18/tfjs/modelo não carregou) NÃO é imagem
+// ilegível: esconder isso atrás de 'invalid-image' fez o cadastro
+// parecer problema de posição quando o motor nem subiu (print do
+// Caio, 2026-12-31: tfjs_binding.node ausente no pacote). O erro
+// real vai pro log do main e a frase diz o que aconteceu.
+function classificarErroFacial(err, contexto) {
+  const detalhe = String(err?.message || err || 'erro desconhecido')
+  console.error(`[facelock] ${contexto} falhou:`, err)
+  const motor = /tfjs|tensorflow|human|modelo|model|binding|\.node|isNullOrUndefined|Cannot find module|ERR_DLOPEN/i.test(detalhe)
+  return {
+    ok: false,
+    reason: motor ? 'modelo-indisponivel' : 'invalid-image',
+    detalhe: detalhe.slice(0, 200)
+  }
+}
+
 async function checarPosicao(frame) {
   let idade
   try {
     idade = await usoFacial((m) => m.estimarIdade(frame, { includeDescriptor: false }))
-  } catch {
-    return { ok: false, reason: 'invalid-image' }
+  } catch (err) {
+    return classificarErroFacial(err, 'estimarIdade')
   }
   if (!idade.hasFaces) return { ok: false, reason: 'no-face' }
   if (idade.faceCount > 1) return { ok: false, reason: 'multiple-faces' }
-  const posicao = avaliarPosicaoRosto(idade.faces[0]?.boxRaw)
-  if (posicao) return { ok: false, reason: posicao }
-  return { ok: true }
+  const boxRaw = idade.faces[0]?.boxRaw
+  const posicao = avaliarPosicaoRosto(boxRaw)
+  if (posicao) return { ok: false, reason: posicao, boxRaw }
+  return { ok: true, reason: 'ok', boxRaw }
+}
+
+/**
+ * Feedback ao vivo do cadastro (igual à página de scan do ClasseID:
+ * checa posição sem clique, borda verde/âmbar/vermelha + frase).
+ * Só posição — não cadastra, não reconhece, não salva nada.
+ */
+export async function checkFacePosition(frame) {
+  if (!frame) return { ok: false, reason: 'no-face', msg: mensagemFalha('no-face') }
+  const posicao = await checarPosicao(frame)
+  return {
+    ok: posicao.ok,
+    reason: posicao.reason,
+    msg: posicao.ok ? mensagemFalha('ok') : mensagemFalha(posicao.reason),
+    detalhe: posicao.detalhe || null,
+    boxRaw: posicao.boxRaw || null
+  }
 }
 
 export async function enrollPerson(name, frames) {
@@ -260,9 +296,15 @@ export async function enrollPerson(name, frames) {
   if (!lista.length) throw new Error('Nenhuma foto da câmera recebida.')
 
   const posicao = await checarPosicao(lista[0])
-  if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason), ...getStatus() }
+  if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason), detalhe: posicao.detalhe || null, ...getStatus() }
 
-  const resultado = await usoFacial((m) => m.cadastrarRosto(lista))
+  let resultado
+  try {
+    resultado = await usoFacial((m) => m.cadastrarRosto(lista))
+  } catch (err) {
+    const falha = classificarErroFacial(err, 'cadastrarRosto')
+    return { ok: false, reason: falha.reason, msg: mensagemFalha(falha.reason), detalhe: falha.detalhe, ...getStatus() }
+  }
   if (!resultado.success) {
     return { ok: false, reason: resultado.reason, msg: mensagemFalha(resultado.reason), ...getStatus() }
   }
@@ -293,10 +335,16 @@ export async function verifyFace(frame) {
   if (!templates.length) return { ok: false, reason: 'nenhum-cadastrado', msg: 'Nenhum rosto cadastrado legível. Use o PIN.' }
 
   const posicao = await checarPosicao(frame)
-  if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason) }
+  if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason), detalhe: posicao.detalhe || null }
 
   // threshold 0: quem aplica o limiar é aqui, igual ao ClasseID.
-  const resultado = await usoFacial((m) => m.buscarRosto(frame, templates, { threshold: 0 }))
+  let resultado
+  try {
+    resultado = await usoFacial((m) => m.buscarRosto(frame, templates, { threshold: 0 }))
+  } catch (err) {
+    const falha = classificarErroFacial(err, 'buscarRosto')
+    return { ok: false, reason: falha.reason, msg: mensagemFalha(falha.reason), detalhe: falha.detalhe }
+  }
   const melhor = resultado.bestMatch
   if (!melhor || melhor.similarity < LIMIAR_SIMILARIDADE) {
     return { ok: false, reason: 'below-threshold', msg: mensagemFalha('below-threshold') }

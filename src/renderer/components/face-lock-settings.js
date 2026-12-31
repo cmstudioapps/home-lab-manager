@@ -51,6 +51,7 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
               <input type="text" placeholder="Ex.: Caio" data-role="enroll-name" autocomplete="off" />
             </label>
             <p class="settings-row__hint">Depois olhe pra câmera, encaixe o rosto dentro do oval e toque em capturar. A borda fica verde quando está no lugar certo.</p>
+            <p class="face-step__msg" data-role="enroll-position" aria-live="polite">Abrindo a câmera…</p>
             <p class="face-step__msg" data-role="enroll-msg" aria-live="polite"></p>
             <div style="display:flex;gap:var(--space-2)">
               <button type="button" class="btn btn--primary" data-role="enroll-capture" disabled>Capturar e cadastrar</button>
@@ -109,6 +110,7 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
   const enrollBox = $('enroll')
   const enrollName = $('enroll-name')
   const enrollMsg = $('enroll-msg')
+  const enrollPosition = $('enroll-position')
   const enrollCapture = $('enroll-capture')
   const enrollCancel = $('enroll-cancel')
   const activateHint = $('activate-hint')
@@ -118,6 +120,10 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
   const lockNowBtn = $('lock-now')
 
   let camera = null
+  let positionTimer = null
+  let positionChecking = false
+  let faceAligned = false
+  let capturing = false
   let changingPin = false
   let lastStatus = null
 
@@ -248,7 +254,43 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
   })
 
   // --- Passo 2: rosto ---------------------------------------------------
+  function stopPositionFeedback() {
+    if (positionTimer) clearInterval(positionTimer)
+    positionTimer = null
+    faceAligned = false
+  }
+
+  // Feedback ao vivo igual à página de scan do ClasseID: checa a
+  // posição sozinho (sem clique), borda verde alinhado / âmbar fora
+  // do oval ou vários / vermelha longe, frase dizendo o que fazer.
+  // Capturar só habilita alinhado — nada de capturar no escuro.
+  async function checkPositionOnce() {
+    if (!camera || positionChecking || capturing || enrollBox.hidden) return
+    const frame = camera.capture()
+    if (!frame) return
+    positionChecking = true
+    try {
+      const result = await window.api.facelock.checkPosition(frame)
+      if (!camera || enrollBox.hidden) return
+      faceAligned = Boolean(result.ok)
+      camera.setFeedback(result.ok ? 'ok' : result.reason)
+      enrollPosition.textContent = result.detalhe
+        ? `${result.msg} (${result.detalhe})`
+        : result.msg
+      enrollPosition.dataset.ok = result.ok ? 'true' : 'false'
+      updateCaptureEnabled()
+    } catch (err) {
+      faceAligned = false
+      enrollPosition.textContent = err?.message || 'Reconhecimento facial indisponível agora.'
+      enrollPosition.dataset.ok = 'false'
+      updateCaptureEnabled()
+    } finally {
+      positionChecking = false
+    }
+  }
+
   function closeEnroll() {
+    stopPositionFeedback()
     camera?.stop()
     camera = null
     enrollBox.hidden = true
@@ -260,25 +302,35 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
     if (!enrollBox.hidden) return
     enrollBox.hidden = false
     addPerson.hidden = true
-    enrollMsg.textContent = 'Escreva o nome, encaixe o rosto no oval e capture.'
+    enrollMsg.textContent = 'Escreva o nome e encaixe o rosto no oval.'
     enrollMsg.dataset.ok = 'false'
+    enrollPosition.textContent = 'Carregando o reconhecimento facial… a primeira vez leva alguns segundos.'
+    enrollPosition.dataset.ok = 'false'
+    faceAligned = false
     updateCaptureEnabled()
     camera = createFaceCamera()
     card.querySelector('[data-role="enroll-camera"]').appendChild(camera.element)
     enrollName.focus()
     try {
       await camera.start()
+      checkPositionOnce()
+      positionTimer = setInterval(checkPositionOnce, 900)
     } catch {
-      enrollMsg.textContent = 'Câmera indisponível. Confira a permissão da câmera e tente de novo.'
+      enrollPosition.textContent = 'Câmera indisponível. Confira a permissão da câmera e tente de novo.'
     }
   })
   enrollCancel.addEventListener('click', closeEnroll)
 
   function updateCaptureEnabled() {
-    enrollCapture.disabled = !enrollName.value.trim()
-    if (!enrollName.value.trim()) {
-      enrollMsg.textContent = 'Primeiro escreva o nome da pessoa.'
-    }
+    const hasName = Boolean(enrollName.value.trim())
+    enrollCapture.disabled = capturing || !hasName || !faceAligned
+    enrollCapture.title = !hasName
+      ? 'Escreva o nome da pessoa primeiro'
+      : !faceAligned
+        ? 'Encaixe o rosto no oval até a borda ficar verde'
+        : ''
+    if (!hasName) enrollMsg.textContent = 'Primeiro escreva o nome da pessoa.'
+    else if (enrollMsg.textContent.startsWith('Primeiro escreva')) enrollMsg.textContent = ''
   }
   enrollName.addEventListener('input', updateCaptureEnabled)
   enrollName.addEventListener('keydown', (event) => {
@@ -286,7 +338,8 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
   })
 
   enrollCapture.addEventListener('click', async () => {
-    if (!camera) return
+    if (!camera || !faceAligned) return
+    capturing = true
     enrollCapture.disabled = true
     enrollCapture.textContent = 'Capturando…'
     enrollMsg.textContent = 'Fica parado(a) dentro do oval…'
@@ -318,6 +371,7 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
       enrollMsg.textContent = err?.message || 'Não consegui cadastrar. Tenta de novo.'
       enrollMsg.dataset.ok = 'false'
     } finally {
+      capturing = false
       enrollCapture.textContent = 'Capturar e cadastrar'
       updateCaptureEnabled()
     }

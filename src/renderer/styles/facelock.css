@@ -1,8 +1,12 @@
 /* Bloqueio facial: oval da câmera + tela de bloqueio + cadastro. */
 
 .face-camera {
-  width: 250px;
-  aspect-ratio: 3 / 4;
+  /* Tamanho fixo 3/4 igual ao oval do ClasseID: sem isso o flex
+     esticava o oval na vertical (print do Caio: oval gigante) e o
+     rosto "alinhado" na tela não batia com a calibração. */
+  width: 220px;
+  height: 293px;
+  flex: none;
   margin: 0 auto;
   border-radius: 50%;
   overflow: hidden;
@@ -58,7 +62,10 @@
   flex-direction: column;
   gap: var(--space-2, 8px);
   align-items: flex-start;
+  flex: 1;
+  min-width: 220px;
 }
+.face-enroll [data-role='enroll-camera'] { flex: none; }
 
 /* Cadastro guiado em 3 passos (Ajustes): número grande, passo atual
    destacado, feito com ✓ verde, próximo apagado. */

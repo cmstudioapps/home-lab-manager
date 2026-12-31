@@ -16,8 +16,8 @@
     "build": "electron-vite build",
     "test": "node --test \"test/*.test.js\"",
     "start": "electron-vite preview",
-    "dist": "electron-vite build && electron-builder",
-    "postinstall": "electron-builder install-app-deps"
+    "dist": "node scripts/ensure-tfjs-binding.mjs --obrigatorio && electron-vite build && electron-builder",
+    "postinstall": "electron-builder install-app-deps && node scripts/ensure-tfjs-binding.mjs"
   },
   "devDependencies": {
     "electron": "^33.2.1",
