@@ -4,6 +4,7 @@
 // na Visão geral e na aba Produção — a mesma frase nos três lugares.
 
 import { icon } from '../icons/icons.js'
+import { confirmAction } from './confirm-dialog.js'
 
 function dataCurta(iso) {
   if (!iso) return null
@@ -118,12 +119,20 @@ export function createFolderBadge(pasta) {
  * @param {boolean} running algum comando do projeto está no ar
  * @returns {{ acao: 'abrir', tipo: 'isolada'|'original' } | { acao: 'perguntar' }}
  */
-export function decidirPastaTerminal(info, running) {
+export function decidirPastaTerminal(info, running, statuses) {
   const temCopia = Boolean(info?.hasDeployment)
   if (running) {
-    // Rodando em modo produção só é possível com cópia aplicada (sem
-    // cópia o start é recusado); produção ligado sem cópia com algo
-    // no ar significa que subiu da original antes de ligar o modo.
+    // Cwd real do processo no ar manda: ligar/desligar produção com
+    // servidor rodando não muda de onde ele roda até reiniciar.
+    const cwds = (statuses || [])
+      .filter((st) => st.status === 'running' || st.status === 'starting')
+      .map((st) => st.cwd)
+      .filter(Boolean)
+    if (cwds.length && info?.snapshotDir) {
+      const snap = info.snapshotDir.replace(/\/$/, '')
+      if (cwds.some((c) => c === snap || c.startsWith(snap + '/'))) return { acao: 'abrir', tipo: 'isolada' }
+      return { acao: 'abrir', tipo: 'original' }
+    }
     return { acao: 'abrir', tipo: info?.productionMode && temCopia ? 'isolada' : 'original' }
   }
   if (temCopia) return { acao: 'perguntar' }
@@ -138,4 +147,45 @@ export function createRunOriginLine(info, running) {
   el.innerHTML = `${icon(isolated ? 'archiveBox' : 'folder')}<span></span>`
   el.querySelector('span').textContent = text
   return el
+}
+
+/**
+ * Qual pasta abrir no gerenciador de arquivos — mesma regra do
+ * editor/terminal: rodando manda, parado com cópia pergunta, sem
+ * cópia abre a original. Antes "Abrir pasta" abria sempre a
+ * original, mesmo com produção rodando na cópia isolada.
+ * @param {{ id: number, directory: string }} project
+ * @returns {Promise<string|null>} caminho escolhido ou null (cancelou)
+ */
+export async function escolherPastaDoProjeto(project) {
+  let info = null
+  let running = false
+  let statuses = []
+  try {
+    const [deployInfo, cmds, sts] = await Promise.all([
+      window.api.deploy.getInfo(project.id),
+      window.api.commands.list(project.id),
+      window.api.processes.listStatuses()
+    ])
+    info = deployInfo
+    statuses = sts
+    const ids = new Set(cmds.map((c) => c.id))
+    running = statuses.some(
+      (st) => ids.has(st.commandId) && (st.status === 'running' || st.status === 'starting')
+    )
+  } catch { /* sem estado, abre a original como antes */ }
+  const decisao = decidirPastaTerminal(info, running, statuses)
+  if (decisao.acao === 'perguntar' && info?.snapshotDir) {
+    const resposta = await confirmAction({
+      title: 'Abrir qual pasta?',
+      message:
+        'O servidor está parado. Produção é a cópia isolada, onde o servidor grava de verdade. Desenvolvimento é a pasta original.',
+      confirmLabel: 'Produção (cópia isolada)',
+      extraLabel: 'Desenvolvimento (pasta original)',
+      cancelLabel: 'Cancelar'
+    })
+    if (!resposta) return null
+    return resposta === 'extra' ? project.directory : info.snapshotDir
+  }
+  return decisao.tipo === 'isolada' && info?.snapshotDir ? info.snapshotDir : project.directory
 }

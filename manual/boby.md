@@ -30,7 +30,11 @@ Telas principais:
   anteriores), Bancos de dados (explorador SQLite), Arquivos JSON,
   Terminal (abre de onde o servidor roda: rodando na cópia isolada
   abre nela, rodando na original abre nela, parado pergunta qual
-  pasta; o selo no topo diz Produção ou Desenvolvimento) e Monitor
+  pasta; o selo no topo diz Produção ou Desenvolvimento) e Monitor.
+  Ações, "Abrir pasta" e as suas leituras sem "onde" seguem a mesma
+  origem vigente: rodando manda (pelo cwd real do processo), parado
+  com cópia a pessoa escolhe na tela; ação com pasta fora do projeto
+  é caminho fixo escolhido e não segue origem.
   (RAM/CPU do projeto e do sistema). Você, Boby,
   fica no painel lateral desse projeto, com opção de tela cheia.
 - **Terminal** (fora do projeto): terminal do sistema dentro do app.

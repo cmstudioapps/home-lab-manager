@@ -166,7 +166,8 @@ export function status(commandId) {
     exitedAt: entry.exitedAt ?? null,
     exitCode: entry.exitCode,
     signal: entry.signal,
-    unexpectedExit: entry.unexpectedExit
+    unexpectedExit: entry.unexpectedExit,
+    cwd: entry.cwd ?? null
   }
 }
 
@@ -237,7 +238,11 @@ export function start(commandId, { fromWatchdog = false } = {}) {
     child: null,
     stopRequested: false,
     killTimer: null,
-    outputBuffer: existing ? existing.outputBuffer : []
+    outputBuffer: existing ? existing.outputBuffer : [],
+    // Cwd REAL do spawn: origem vigente é fato, não inferência do
+    // modo atual (ligar produção com servidor no ar não muda de
+    // onde ele está rodando até reiniciar).
+    cwd: cwd || null
   }
   registry.set(commandId, entry)
   emit({ type: 'status', commandId, status: 'starting' })

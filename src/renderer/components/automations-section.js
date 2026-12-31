@@ -448,7 +448,7 @@ export function createAutomationsSection() {
     const projectSelect = document.createElement("select"); projectSelect.className="field__input"; projectField.appendChild(projectSelect)
     const cmdField = createField({ label: "Comando", hint: "Um comando direto, ex.: npm start" })
     const cmdInput = document.createElement("input"); cmdInput.className="field__input field__input--mono"; cmdInput.placeholder="npm start"; cmdField.appendChild(cmdInput)
-    const cwdField = createField({ label: "Onde executar" })
+    const cwdField = createField({ label: "Onde executar", hint: "Pasta do projeto segue a origem (produção = cópia isolada). Fora do projeto é pasta fixa." })
     const cwdInput = document.createElement("input"); cwdInput.className="field__input field__input--mono"; cwdField.appendChild(cwdInput)
     newBox.append(projectField, cmdField, cwdField)
     let projects = []

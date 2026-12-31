@@ -157,12 +157,29 @@ const ACTION_TOOLS = new Set(SENSITIVE_TOOLS)
 export function buildTools(projectId, ctx, { readOnly = false } = {}) {
   const project = getProject(projectId)
 
-  // Pasta vigente (onde o servidor roda / rodaria) pro selo do cartão.
+  // Pasta vigente pro selo do cartão e pras leituras sem "onde":
+  // servidor RODANDO manda (rodando na original é desenvolvimento,
+  // mesmo com modo produção ligado depois); parado, onde ele
+  // iniciaria (produção com cópia = isolada). Mesma regra do
+  // terminal/editor/arquivos/ações.
   const vigente = () => {
     const settings = deploy.getProjectDeploySettings(projectId)
-    const isolada = settings.productionMode && deploy.hasDeployment(projectId)
-    return { isolada, rootDir: isolada ? deploy.currentSnapshotDir(projectId) : project.directory }
+    const temCopia = deploy.hasDeployment(projectId)
+    const statuses = listCommands(projectId).map((c) => processManager.status(c.id))
+    const rodando = statuses.some((st) => st.status === 'running' || st.status === 'starting')
+    // Cwd real do spawn manda: ligar produção com servidor no ar não
+    // muda de onde ele roda até reiniciar.
+    const snap = temCopia ? deploy.currentSnapshotDir(projectId) : null
+    const cwds = statuses.filter((st) => st.status === 'running' || st.status === 'starting').map((st) => st.cwd).filter(Boolean)
+    const isolada = rodando && cwds.length && snap
+      ? cwds.some((c) => c === snap || c.startsWith(snap + '/'))
+      : settings.productionMode && temCopia
+    return { isolada, rootDir: isolada ? deploy.currentSnapshotDir(projectId) : project.directory, rodando }
   }
+  // "onde" omitido = pasta vigente, nunca original por padrão
+  // silencioso (em produção isso lia o banco de desenvolvimento).
+  const ondeEfetivo = (onde) =>
+    onde === 'isolado' || onde === 'original' ? onde : vigente().isolada ? 'isolado' : 'original'
   // PIN no cartão só nas ações mais destrutivas e só se a pessoa
   // já tem PIN definido (bloqueio facial). Quem decide é o main
   // (ctx.pinRequired), nunca o modelo. Senha root: nenhuma ação
@@ -182,7 +199,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       caminho = validarNomeScript(caminho)
       root = ctx.scriptsDir
     } else {
-      root = rootFor(project, params?.onde)
+      root = rootFor(project, ondeEfetivo(params?.onde))
     }
     const resolved = resolveInside(root, caminho)
     const relative = path.relative(resolveInside(root, '.'), resolved)
@@ -222,11 +239,22 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         ...(await pastasExtrasInfo(projectId)),
         // Produção ligada sem cópia (projeto novo) não roda de lugar
         // nenhum ainda: dizer "cópia isolada" seria inventar estado.
-        rodandoDe: !settings.productionMode
-          ? 'pasta original'
-          : deploy.hasDeployment(projectId)
-            ? 'cópia isolada'
-            : 'nada aplicado ainda — aplicar a primeira versão antes de iniciar',
+        rodandoDe: (() => {
+          const rodando = listCommands(projectId).some((c) => {
+            const st = processManager.status(c.id).status
+            return st === 'running' || st === 'starting'
+          })
+          if (!rodando) {
+            return !settings.productionMode
+              ? 'parado — ao iniciar, pasta original'
+              : deploy.hasDeployment(projectId)
+                ? 'parado — ao iniciar, cópia isolada'
+                : 'parado — nada aplicado ainda, aplicar a primeira versão antes de iniciar'
+          }
+          return settings.productionMode && deploy.hasDeployment(projectId)
+            ? 'cópia isolada (produção)'
+            : 'pasta original (desenvolvimento)'
+        })(),
         comandos: statusLine(projectId),
         internet: internet.publicState(projectId)
       })
@@ -332,10 +360,10 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async listar_arquivos(params) {
-      const root = rootFor(project, params?.onde)
+      const root = rootFor(project, ondeEfetivo(params?.onde))
       const sub = params?.pasta ? resolveInside(root, params.pasta) : root
       const files = await walkFiles(sub)
-      return json({ onde: params?.onde === 'isolado' ? 'isolado' : 'original', total: files.length, arquivos: files })
+      return json({ onde: ondeEfetivo(params?.onde), total: files.length, arquivos: files })
     },
 
     async ler_arquivo(params) {
@@ -360,7 +388,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
           if (!erro) arquivos.push({ caminho: nome, content })
         }
       } else {
-        const root = rootFor(project, params?.onde)
+        const root = rootFor(project, ondeEfetivo(params?.onde))
         for (const relative of await walkFiles(root, { maxFiles: 600 })) {
           if (isSecretPath(relative)) continue
           try {
@@ -385,7 +413,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async tabelas_banco(params) {
-      const db = openReadonlyDb(project, params?.onde, params?.banco)
+      const db = openReadonlyDb(project, ondeEfetivo(params?.onde), params?.banco)
       try {
         const tables = db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
         return json(tables.map((t) => t.name))
@@ -397,7 +425,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     async consultar_banco(params) {
       const blocked = blockedSqlReason(params?.sql)
       if (blocked) return blocked
-      const db = openReadonlyDb(project, params?.onde, params?.banco)
+      const db = openReadonlyDb(project, ondeEfetivo(params?.onde), params?.banco)
       try {
         const stmt = db.prepare(String(params.sql).trim().replace(/;\s*$/, ''))
         if (!stmt.reader) return 'Consulta sem resultado de leitura — bloqueada.'
@@ -463,7 +491,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async baixar_banco(params) {
-      const root = rootFor(project, params?.onde)
+      const root = rootFor(project, ondeEfetivo(params?.onde))
       const resolved = resolveInside(root, params?.banco)
       if (!['.db', '.sqlite', '.sqlite3', '.json'].includes(path.extname(resolved).toLowerCase())) {
         return 'Só dá pra baixar banco (.db/.sqlite) ou JSON.'
@@ -589,11 +617,14 @@ ${result.saida}`
 
     async resumir_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
-      const files = await walkFiles(project.directory)
+      const vig = vigente()
+      const files = await walkFiles(vig.rootDir)
       const roots = rootsFor(project)
       return json({
         projeto: project.name,
-        pasta: project.directory,
+        pastaVigente: vig.rootDir,
+        origemVigente: vig.isolada ? 'cópia isolada (produção)' : 'pasta original (desenvolvimento)',
+        pastaOriginal: project.directory,
         tecnologia: project.tech,
         porta: project.port,
         modoIsolado: settings.productionMode,
@@ -601,7 +632,7 @@ ${result.saida}`
         comandos: statusLine(projectId),
         totalArquivos: files.length,
         arquivosPrincipais: files.filter((f) => !f.includes('/')).slice(0, 30),
-        bancosOriginal: flattenDataTree(await scanDataFiles(roots.original), roots.original),
+        bancosVigente: flattenDataTree(await scanDataFiles(vig.rootDir), vig.rootDir),
         temCopiaIsolada: Boolean(roots.isolado)
       })
     }
@@ -685,15 +716,16 @@ ${result.saida}`
       senha: senhaPin()
     }),
     baixar_banco: (params) => {
-      const root = rootFor(project, params?.onde)
+      const onde = ondeEfetivo(params?.onde)
+      const root = rootFor(project, onde)
       const resolved = resolveInside(root, params?.banco)
       if (!['.db', '.sqlite', '.sqlite3', '.json'].includes(path.extname(resolved).toLowerCase())) {
         return { erro: 'Só dá pra baixar banco (.db/.sqlite) ou JSON.' }
       }
       return {
-        comando: `Baixar uma cópia de ${path.basename(resolved)} (${params?.onde === 'isolado' ? 'cópia isolada' : 'pasta original'}). Depois você escolhe onde salvar.`,
+        comando: `Baixar uma cópia de ${path.basename(resolved)} (${onde === 'isolado' ? 'cópia isolada' : 'pasta original'}). Depois você escolhe onde salvar.`,
         titulo: 'O Boby quer baixar este arquivo:',
-        pasta: pastaInfo(project, params?.onde === 'isolado' ? 'isolada' : 'original'),
+        pasta: pastaInfo(project, onde === 'isolado' ? 'isolada' : 'original'),
         senha: senhaPin()
       }
     },
@@ -831,7 +863,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!iniciar_servidor]] / [[!parar_servidor]] / [[!reiniciar_servidor]] — comando principal; ou {"comandoId": 3} pra um específico; o app pede confirmação na tela antes
 - [[!logs_servidor]] — últimas linhas de saída do servidor
 - [[!rodar_comando:{"comando":"ls -la"}]] — SÓ diagnóstico da lista (ls, pwd, df -h, free -h, ps, ss, git status/log/diff --stat, npm ls, node -v…), sem shell; o usuário confirma antes na tela
-- [[!listar_arquivos:{"onde":"original"}]] — onde: "original" ou "isolado"; aceita "pasta"
+- [[!listar_arquivos:{"onde":"original"}]] — onde: "original" ou "isolado" (omitido = pasta vigente, de onde o servidor roda); aceita "pasta"
 - [[!resumo_arquivo:{"caminho":"server.js","onde":"original"}]] — outline enxuto (funções/exports/rotas + linha, total de linhas): comece por aqui em arquivo grande, não leia inteiro
 - [[!ler_arquivo:{"caminho":"server.js","onde":"original","inicio":120,"limite":80}]] — só uma faixa de linhas numeradas (padrão 200, máx. 400); o resultado diz o total e como continuar. onde aceita "boby" pros seus scripts
 - [[!buscar_texto:{"termo":"porta","onde":"original","contexto":1,"limite":20}]] — ocorrências com contexto curto e total; refine o termo em vez de ler arquivo inteiro

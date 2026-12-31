@@ -16,6 +16,7 @@ import { icon } from '../icons/icons.js'
 import { createButton } from './button.js'
 import { showToast } from './toast.js'
 import { confirmAction } from './confirm-dialog.js'
+import { createFolderBadge, decidirPastaTerminal } from './run-origin.js'
 
 const RUN_STATUS_LABEL = {
   idle: 'Ocioso',
@@ -188,6 +189,34 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
   card.appendChild(listHost)
 
   let actions = []
+  // Origem vigente do projeto (igual terminal/editor/arquivos):
+  // servidor rodando manda; parado com cópia, executar pergunta.
+  let origemInfo = null
+  let origemRunning = false
+  let origemStatuses = []
+  async function refreshOrigem() {
+    if (!projectId) return
+    try {
+      const [info, cmds, statuses] = await Promise.all([
+        window.api.deploy.getInfo(projectId),
+        window.api.commands.list(projectId),
+        window.api.processes.listStatuses()
+      ])
+      origemInfo = info
+      const ids = new Set(cmds.map((c) => c.id))
+      origemStatuses = statuses.filter((st) => ids.has(st.commandId))
+      origemRunning = origemStatuses.some(
+        (st) => st.status === 'running' || st.status === 'starting'
+      )
+    } catch { /* mantém último estado; o main decide de novo ao rodar */ }
+  }
+  function cwdSegueOrigem(action) {
+    if (!projectId) return false
+    if (!action.cwd) return true
+    const raiz = action.projectDirectory || defaultCwd
+    if (!raiz) return false
+    return action.cwd === raiz || action.cwd.startsWith(raiz.replace(/\/$/, '') + '/')
+  }
   /** @type {Map<number, object>} actionId -> latest run status payload */
   const runState = new Map()
   /** @type {Map<number, string[]>} actionId -> bounded in-memory output lines (not persisted, mirrors Stage-4 ring buffer idea) */
@@ -290,6 +319,7 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
       console.error('actions:list failed', err)
       actions = []
     }
+    await refreshOrigem()
     await hydrateRunStatuses()
     await hydrateOutputBuffers()
     wireEvents()
@@ -364,10 +394,27 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     exec.textContent = `${action.command}${argsPart}`
     main.appendChild(exec)
 
+    if (cwdSegueOrigem(action)) {
+      const decisao = decidirPastaTerminal(origemInfo, origemRunning, origemStatuses)
+      const seloWrap = document.createElement('div')
+      seloWrap.className = 'command-row__meta'
+      if (decisao.acao === 'perguntar') {
+        seloWrap.textContent = 'Onde executar: pergunta ao executar (servidor parado) — Produção (cópia isolada) ou Desenvolvimento (pasta original)'
+      } else {
+        seloWrap.append(
+          document.createTextNode('Onde executar: '),
+          createFolderBadge({
+            tipo: decisao.tipo,
+            caminho: decisao.tipo === 'isolada' ? origemInfo?.snapshotDir : action.projectDirectory || defaultCwd
+          })
+        )
+      }
+      main.appendChild(seloWrap)
+    }
     const meta = document.createElement('div')
     meta.className = 'command-row__meta'
     const metaParts = []
-    if (action.cwd) metaParts.push(`cwd: ${action.cwd}`)
+    if (action.cwd && !cwdSegueOrigem(action)) metaParts.push(`pasta fixa escolhida: ${action.cwd}`)
     const envKeys = Object.keys(action.env || {})
     if (envKeys.length > 0) metaParts.push(`env: ${envKeys.join(', ')}`)
     if (action.confirm) metaParts.push('requer confirmação')
@@ -382,6 +429,22 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     const runBtn = createButton({ label: 'Executar', variant: 'primary', icon: icon('play') })
     runBtn.disabled = isRunning
     runBtn.addEventListener('click', async () => {
+      let escolha = null
+      if (cwdSegueOrigem(action)) {
+        await refreshOrigem()
+        const decisao = decidirPastaTerminal(origemInfo, origemRunning, origemStatuses)
+        if (decisao.acao === 'perguntar') {
+          const resposta = await confirmAction({
+            title: 'Onde executar a ação?',
+            message: `O servidor está parado. A ação "${action.name}" roda onde?\n\nProdução é a cópia isolada, onde o servidor grava de verdade. Desenvolvimento é a pasta original.`,
+            confirmLabel: 'Produção (cópia isolada)',
+            extraLabel: 'Desenvolvimento (pasta original)',
+            cancelLabel: 'Cancelar'
+          })
+          if (!resposta) return
+          escolha = resposta === 'extra' ? 'original' : 'isolada'
+        }
+      }
       if (action.confirm) {
         const confirmed = await confirmAction({
           title: 'Executar ação',
@@ -393,7 +456,8 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
       runBtn.disabled = true
       try {
         if (action.showOutput) outputLines.set(action.id, [])
-        await window.api.actions.run(action.id)
+        await window.api.actions.run(action.id, escolha)
+        await refreshOrigem(); renderList()
       } catch (err) {
         console.error('actions:run failed', err)
         showToast({ title: 'Falha ao executar', text: err.message, variant: 'warn' })
@@ -521,10 +585,10 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
     commandInput.className = "field__input field__input--mono"; commandInput.placeholder = "npm run build"
     commandInput.value = editing ? formatActionCommand(editing) : ""
     commandField.appendChild(commandInput)
-    const cwdField = createField({ label: "Onde executar", hint: "Pasta em que o comando roda." })
+    const cwdField = createField({ label: "Onde executar", hint: projectId ? "Vazio = pasta vigente do projeto: segue Produção (cópia isolada) ou Desenvolvimento (pasta original), igual ao servidor. Caminho dentro do projeto segue a origem; fora dele é pasta fixa." : "Pasta em que o comando roda." })
     const cwdInput = document.createElement("input")
-    cwdInput.className = "field__input field__input--mono"; cwdInput.placeholder = defaultCwd || "/home/caio/Documentos/meu-projeto"
-    cwdInput.value = (editing && editing.cwd) || defaultCwd || ""
+    cwdInput.className = "field__input field__input--mono"; cwdInput.placeholder = projectId ? "Pasta vigente do projeto (vazio)" : "/home/caio/Documentos/meu-projeto"
+    cwdInput.value = editing && editing.cwd && editing.cwd !== (editing.projectDirectory || defaultCwd) ? editing.cwd : ""
     cwdField.appendChild(cwdInput)
     const nameField = createField({ label: "Texto do botao (opcional)", hint: "Se deixar vazio, usa o proprio comando." })
     const nameInput = document.createElement("input")
@@ -542,7 +606,7 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
       event.preventDefault()
       const commandLine = commandInput.value.trim(); const cwd = cwdInput.value.trim()
       if (!commandLine) { error.textContent = "Informe o comando, ex.: npm run build"; error.hidden = false; commandInput.focus(); return }
-      if (!cwd) { error.textContent = "Informe onde executar: a pasta em que o comando roda."; error.hidden = false; cwdInput.focus(); return }
+      if (!cwd && !projectId) { error.textContent = "Informe onde executar: a pasta em que o comando roda."; error.hidden = false; cwdInput.focus(); return }
       error.hidden = true; submit.disabled = true
       // actions:create recebe UM objeto (preload/main); o escopo vai
       // dentro dele como projectId (null = ação global). Passar

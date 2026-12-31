@@ -120,7 +120,12 @@ automaticamente; com mais de um, um seletor lembra a escolha) segue a
 mesma regra: rodando na cópia abre a cópia, rodando na original abre a
 original, parado pergunta qual pasta. A **aba Terminal** do projeto
 segue a mesma regra, com selo Produção/Desenvolvimento no topo dizendo
-onde os comandos vão mexer.
+onde os comandos vão mexer. **Ações**, **Abrir pasta** e as leituras
+da Boby sem pasta explícita seguem a mesma origem vigente (rodando
+manda pelo cwd real do processo; parado com cópia, a pessoa escolhe;
+automação parada segue o modo produção). Ação/comando com caminho
+dentro do projeto acompanha a origem; caminho fora da árvore é pasta
+fixa escolhida de propósito.
 
 ## Dentro de cada projeto
 

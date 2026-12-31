@@ -938,7 +938,13 @@ export function createCommandsSection({ project }) {
       const meta = document.createElement('div')
       meta.className = 'command-row__meta'
       const metaParts = []
-      if (cmd.cwd) metaParts.push(`cwd: ${cmd.cwd}`)
+      if (cmd.cwd) {
+        const raiz = (project.directory || '').replace(/\/$/, '')
+        const segue = raiz && (cmd.cwd === raiz || cmd.cwd.startsWith(raiz + '/'))
+        metaParts.push(segue
+          ? 'Onde executar: pasta vigente do projeto (Produção cópia isolada / Desenvolvimento pasta original, conforme o modo)'
+          : `pasta fixa escolhida: ${cmd.cwd}`)
+      }
       const envKeys = Object.keys(cmd.env || {})
       if (envKeys.length > 0) metaParts.push(`env: ${envKeys.join(', ')}`)
       meta.textContent = metaParts.join('  ·  ')
@@ -1085,7 +1091,7 @@ export function createCommandsSection({ project }) {
     commandInput.placeholder = "npm start";
     commandInput.value = editing ? formatCommandLine(editing) : "";
     commandField.append(commandInput);
-    const cwdField = createField({ label: "Onde executar", hint: "Pasta em que o comando roda." });
+    const cwdField = createField({ label: "Onde executar", hint: "Pasta do projeto segue a origem: em modo produção o comando roda na cópia isolada, fora dele na pasta original. Caminho fora do projeto é pasta fixa." });
     const cwdInput = document.createElement("input");
     cwdInput.className = "field__input field__input--mono";
     cwdInput.placeholder = project.directory || "/home/caio/Documentos/meu-projeto";

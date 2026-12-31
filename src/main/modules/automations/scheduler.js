@@ -110,7 +110,7 @@ async function dispatch(automation, reason) {
     if (automation.targetType === 'command') {
       processManager.start(automation.targetId)
     } else {
-      actionsRunner.run(automation.targetId)
+      actionsRunner.run(automation.targetId, 'automatico') // parado: segue o modo produção, ninguém pra perguntar
     }
     const updated = automationsService.markRan(automation.id)
     emit({ type: 'fired', automationId: automation.id, reason, lastRunAt: updated.lastRunAt })

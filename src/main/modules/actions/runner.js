@@ -29,6 +29,10 @@
 
 import { spawn } from 'node:child_process'
 import * as actionsService from './service.js'
+import { resolverCwdAcao } from './origin.js'
+import * as deploy from '../deploy/service.js'
+import * as processManager from '../processes/manager.js'
+import { listCommands } from '../projects/commands-service.js'
 import { pushOutputLines, scheduleOutputCleanup } from '../../core/output-buffer.js'
 
 /** Ring-buffer cap (lines) kept per action for late subscribers. */
@@ -90,7 +94,8 @@ export function status(actionId) {
     pid: entry.pid,
     startedAt: entry.startedAt,
     exitCode: entry.exitCode,
-    signal: entry.signal
+    signal: entry.signal,
+    pasta: entry.pasta ?? null
   }
 }
 
@@ -114,10 +119,48 @@ export function getOutputBuffer(actionId) {
  * all the way into the `spawn` call.
  * @param {object} action - row from service.getAction
  */
-function resolveSpawnOptions(action) {
-  const cwd = action.cwd || homeFallback()
+function resolveSpawnOptions(action, escolha) {
   const env = { ...process.env, ...(action.env || {}) }
-  return { exec: action.command, args: action.args || [], cwd, env }
+  if (!action.projectId || !action.projectDirectory) {
+    // Ação global: cwd é o caminho escolhido, literal.
+    return { exec: action.command, args: action.args || [], cwd: action.cwd || homeFallback(), env, pasta: null }
+  }
+  // Ação do projeto segue a origem vigente, igual terminal/editor/
+  // arquivos: rodando na cópia isolada roda nela, rodando na
+  // original nela, parado quem clicou escolheu (escolha), automação
+  // segue o modo produção. Cwd fora da árvore = fixo escolhido.
+  const settings = deploy.getProjectDeploySettings(action.projectId)
+  const hasDeployment = deploy.hasDeployment(action.projectId)
+  const ids = new Set(listCommands(action.projectId).map((c) => c.id))
+  const statuses = processManager.listStatuses().filter((st) => ids.has(st.commandId))
+  const running = statuses.some((st) => st.status === 'running' || st.status === 'starting')
+  // Origem real do processo no ar (cwd do spawn), não o modo atual.
+  const snapshotDir = hasDeployment ? deploy.currentSnapshotDir(action.projectId) : null
+  const cwds = statuses.filter((st) => st.status === 'running' || st.status === 'starting').map((st) => st.cwd).filter(Boolean)
+  const rodandoIsolado = cwds.length && snapshotDir
+    ? cwds.some((c) => c === snapshotDir || c.startsWith(snapshotDir + '/'))
+    : null
+  const resolvido = resolverCwdAcao({
+    cwd: action.cwd,
+    projectDirectory: action.projectDirectory,
+    snapshotDir,
+    productionMode: rodandoIsolado === null ? settings.productionMode : rodandoIsolado,
+    hasDeployment,
+    running,
+    escolha
+  })
+  if (resolvido.precisaEscolher) {
+    throw new Error(
+      'O servidor está parado e existe cópia isolada: escolha se a ação roda em Produção (cópia isolada) ou Desenvolvimento (pasta original).'
+    )
+  }
+  return {
+    exec: action.command,
+    args: action.args || [],
+    cwd: resolvido.cwd || homeFallback(),
+    env,
+    pasta: { tipo: resolvido.tipo, caminho: resolvido.cwd }
+  }
 }
 
 function homeFallback() {
@@ -129,14 +172,14 @@ function homeFallback() {
  * current status) if already running.
  * @param {number} actionId
  */
-export function run(actionId) {
+export function run(actionId, escolha = null) {
   const existing = registry.get(actionId)
   if (existing && (existing.status === 'running' || existing.status === 'starting')) {
     return status(actionId)
   }
 
   const action = actionsService.getAction(actionId)
-  const { exec, args, cwd, env } = resolveSpawnOptions(action)
+  const { exec, args, cwd, env, pasta } = resolveSpawnOptions(action, escolha)
 
   const entry = {
     pid: null,
@@ -147,10 +190,11 @@ export function run(actionId) {
     child: null,
     stopRequested: false,
     killTimer: null,
-    outputBuffer: existing ? existing.outputBuffer : []
+    outputBuffer: existing ? existing.outputBuffer : [],
+    pasta
   }
   registry.set(actionId, entry)
-  emit({ type: 'status', actionId, status: 'starting' })
+  emit({ type: 'status', actionId, status: 'starting', pasta })
 
   let child
   try {

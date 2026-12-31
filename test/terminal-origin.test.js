@@ -52,7 +52,7 @@ test('parado sem cópia: abre na original direto, sem pergunta impossível', () 
 
 test('fiação: aba Terminal resolve origem e mostra selo, não abre sempre na original', () => {
   const src = read('src/renderer/views/project-detail-view.js')
-  assert.match(src, /decidirPastaTerminal\(info, running\)/)
+  assert.match(src, /decidirPastaTerminal\(info, running, statusesDoProjeto\)/)
   assert.match(src, /createFolderBadge\(\{ tipo, caminho \}\)/)
   assert.match(src, /renderTerminalView\(\{ cwd: caminho \}\)/)
   assert.doesNotMatch(src, /renderTerminalView\(\{ cwd: project\.directory \}\)/)

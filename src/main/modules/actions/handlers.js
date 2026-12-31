@@ -38,9 +38,11 @@ function sanitizeActionInput(input, { partial = false } = {}) {
     if (!commandLine) throw new Error("Informe o comando, ex.: npm run build");
     const parsed = parseCommandLine(commandLine);
     const cwdRaw = typeof input.cwd === "string" ? input.cwd.trim() : "";
-    if (!cwdRaw) throw new Error("Informe onde executar: a pasta em que o comando roda.");
-    const cwd = resolve(cwdRaw);
-    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error("A pasta em Onde executar nao existe: " + cwd);
+    // Vazio em ação de projeto = pasta vigente (segue isolado/original
+    // ao rodar). Ação global não tem projeto: caminho é obrigatório.
+    if (!cwdRaw && !input.projectId) throw new Error("Informe onde executar: a pasta em que o comando roda.");
+    const cwd = cwdRaw ? resolve(cwdRaw) : null;
+    if (cwd && (!existsSync(cwd) || !statSync(cwd).isDirectory())) throw new Error("A pasta em Onde executar nao existe: " + cwd);
     input = { ...input, name: (typeof input.name === "string" && input.name.trim()) || commandLine.slice(0, 200), command: parsed.command, args: parsed.args, cwd };
   }
   assertPlainObject(input, 'input')
@@ -115,9 +117,12 @@ export function buildActionsHandlers() {
       return actionsService.deleteAction(id)
     },
 
-    'actions:run': async (_event, actionId) => {
+    'actions:run': async (_event, actionId, escolha) => {
       assertPositiveInteger(actionId, 'actionId')
-      return runner.run(actionId)
+      if (escolha !== undefined && escolha !== null && !['isolada', 'original'].includes(escolha)) {
+        throw new Error('escolha deve ser "isolada" ou "original"')
+      }
+      return runner.run(actionId, escolha ?? null)
     },
 
     'actions:stop': async (_event, actionId) => {

@@ -7,7 +7,7 @@ const view = read('src/renderer/views/project-detail-view.js')
 
 test('arquivos de dados seguem a origem vigente, igual terminal/editor', () => {
   assert.match(view, /effectiveDataOrigin/)
-  assert.match(view, /decidirPastaTerminal\(info, running\)/)
+  assert.match(view, /decidirPastaTerminal\(info, running, statusesDoProjeto\)/)
   // scan pelo caminho da origem, nunca sempre pela pasta original
   assert.match(view, /scanDataFiles\(chave\)/)
   assert.doesNotMatch(view, /scanDataFiles\(project\.id\)/)

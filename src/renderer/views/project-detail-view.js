@@ -44,7 +44,7 @@ import { createEditorButton } from '../components/editor-buttons.js'
 import { createAgentPanel } from '../components/agent-panel.js'
 import { createBobyFilesTab } from '../components/boby-files.js'
 import { createInternetCard } from '../components/internet-card.js'
-import { createFolderBadge, decidirPastaTerminal } from '../components/run-origin.js'
+import { createFolderBadge, decidirPastaTerminal, escolherPastaDoProjeto } from '../components/run-origin.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
 import { createMetricChart } from '../components/metric-chart.js'
@@ -257,7 +257,8 @@ export function renderProjectDetailView({ project, onBack }) {
   const openFolderBtn = createButton({ label: 'Abrir pasta', variant: 'secondary', icon: icon('folder') })
   openFolderBtn.addEventListener('click', async () => {
     try {
-      await window.api.projects.openInFolder(project.directory)
+      const pasta = await escolherPastaDoProjeto(project)
+      if (pasta) await window.api.projects.openInFolder(pasta)
     } catch (err) {
       console.error('projects:openInFolder failed', err)
     }
@@ -405,8 +406,9 @@ export function renderProjectDetailView({ project, onBack }) {
           running = statuses.some(
             (st) => ids.has(st.commandId) && (st.status === 'running' || st.status === 'starting')
           )
+          var statusesDoProjeto = statuses.filter((st) => ids.has(st.commandId))
         } catch { info = null }
-        const decisao = decidirPastaTerminal(info, running)
+        const decisao = decidirPastaTerminal(info, running, statusesDoProjeto)
         return { info, running, decisao }
       })()
     }
@@ -888,6 +890,7 @@ export function renderProjectDetailView({ project, onBack }) {
     ;(async () => {
       let info = null
       let running = false
+      let statusesDoProjeto = []
       try {
         const [deployInfo, cmds, statuses] = await Promise.all([
           window.api.deploy.getInfo(project.id),
@@ -896,8 +899,9 @@ export function renderProjectDetailView({ project, onBack }) {
         ])
         info = deployInfo
         const ids = new Set(cmds.map((c) => c.id))
-        running = statuses.some(
-          (s) => ids.has(s.commandId) && (s.status === 'running' || s.status === 'starting')
+        statusesDoProjeto = statuses.filter((st) => ids.has(st.commandId))
+        running = statusesDoProjeto.some(
+          (s) => s.status === 'running' || s.status === 'starting'
         )
       } catch {
         // Sem conseguir conferir, abre na original com o selo dizendo
@@ -905,7 +909,7 @@ export function renderProjectDetailView({ project, onBack }) {
         info = null
       }
       if (disposed) return
-      const decisao = decidirPastaTerminal(info, running)
+      const decisao = decidirPastaTerminal(info, running, statusesDoProjeto)
       if (decisao.acao === 'perguntar' && info?.snapshotDir) {
         perguntarPasta(info)
       } else if (decisao.acao === 'abrir' && decisao.tipo === 'isolada' && info?.snapshotDir) {

@@ -86,9 +86,14 @@ export function createEditorButton({ project }) {
         window.api.processes.listStatuses()
       ])
       hasDeployment = Boolean(info.hasDeployment)
-      isolated = Boolean(info.productionMode && info.hasDeployment)
       const ids = new Set(cmds.map((c) => c.id))
-      running = statuses.some((s) => ids.has(s.commandId) && (s.status === 'running' || s.status === 'starting'))
+      const doProjeto = statuses.filter((s) => ids.has(s.commandId))
+      running = doProjeto.some((s) => s.status === 'running' || s.status === 'starting')
+      // Cwd real do processo manda; sem ele, modo produção atual.
+      const cwds = doProjeto.filter((s) => s.status === 'running' || s.status === 'starting').map((s) => s.cwd).filter(Boolean)
+      isolated = cwds.length && info.snapshotDir
+        ? cwds.some((c) => c === info.snapshotDir || c.startsWith(info.snapshotDir.replace(/\/$/, '') + '/'))
+        : Boolean(info.productionMode && info.hasDeployment)
     } catch { /* mantém o último estado conhecido */ }
     if (!disposed) renderLabel()
   }

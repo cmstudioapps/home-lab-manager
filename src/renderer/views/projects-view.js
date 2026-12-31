@@ -19,6 +19,7 @@ import { createProjectCard, setProjectCardRunState } from '../components/project
 import { openProjectForm } from './project-form.js'
 import { showToast } from '../components/toast.js'
 import { confirmAction } from '../components/confirm-dialog.js'
+import { escolherPastaDoProjeto } from '../components/run-origin.js'
 
 const STATUS_FILTERS = [
   { value: 'all', label: 'Todos' },
@@ -396,7 +397,8 @@ export function renderProjectsView({ onOpenProject, onChanged }) {
 
   async function handleOpenFolder(project) {
     try {
-      await window.api.projects.openInFolder(project.directory)
+      const pasta = await escolherPastaDoProjeto(project)
+      if (pasta) await window.api.projects.openInFolder(pasta)
     } catch (err) {
       console.error('projects:openInFolder failed', err)
     }

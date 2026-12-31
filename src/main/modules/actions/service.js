@@ -27,6 +27,7 @@ function rowToAction(row) {
     command: row.command,
     args: parseArgsJson(row.args),
     cwd: row.cwd,
+    projectDirectory: row.project_directory ?? null,
     env: parseEnvJson(row.env),
     confirm: Boolean(row.confirm),
     showOutput: Boolean(row.show_output),
@@ -102,13 +103,13 @@ export function listActions({ projectId } = {}) {
   const db = getDb()
   if (projectId === undefined || projectId === null) {
     return db
-      .prepare('SELECT * FROM actions WHERE project_id IS NULL ORDER BY sort_order ASC, created_at ASC')
+      .prepare('SELECT a.*, NULL AS project_directory FROM actions a WHERE a.project_id IS NULL ORDER BY a.sort_order ASC, a.created_at ASC')
       .all()
       .map(rowToAction)
   }
   assertProjectExists(db, projectId)
   return db
-    .prepare('SELECT * FROM actions WHERE project_id = ? ORDER BY sort_order ASC, created_at ASC')
+    .prepare('SELECT a.*, p.directory AS project_directory FROM actions a LEFT JOIN projects p ON p.id = a.project_id WHERE a.project_id = ? ORDER BY a.sort_order ASC, a.created_at ASC')
     .all(projectId)
     .map(rowToAction)
 }
@@ -120,7 +121,7 @@ export function listGlobalActions() {
 
 export function getAction(id) {
   const db = getDb()
-  const row = db.prepare('SELECT * FROM actions WHERE id = ?').get(id)
+  const row = db.prepare('SELECT a.*, p.directory AS project_directory FROM actions a LEFT JOIN projects p ON p.id = a.project_id WHERE a.id = ?').get(id)
   if (!row) throw new Error(`Action ${id} not found`)
   return rowToAction(row)
 }
@@ -134,17 +135,16 @@ export function getAction(id) {
 export async function createAction(input) {
   const db = getDb()
   const projectId = input.projectId ?? null
-  let defaultCwd = null
-  if (projectId !== null) {
-    const project = assertProjectExists(db, projectId)
-    defaultCwd = project.directory
-  }
+  if (projectId !== null) assertProjectExists(db, projectId)
+  // Sem cwd = pasta vigente do projeto (segue cópia isolada/original
+  // na hora de rodar — ver origin.js). Gravar a pasta original aqui
+  // congelava a ação no desenvolvimento mesmo em produção.
 
   const name = assertName(input.name)
   const command = assertCommand(input.command)
   const args = assertArgs(input.args ?? [])
   const env = assertEnv(input.env)
-  const cwd = await assertCwdExistsIfGiven(input.cwd ?? defaultCwd)
+  const cwd = await assertCwdExistsIfGiven(input.cwd ?? null)
 
   const result = db
     .prepare(
