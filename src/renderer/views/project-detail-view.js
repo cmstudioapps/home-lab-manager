@@ -43,6 +43,7 @@ import { createDeploySection } from '../components/deploy-section.js'
 import { createEditorButton } from '../components/editor-buttons.js'
 import { createAgentPanel } from '../components/agent-panel.js'
 import { createBobyFilesTab } from '../components/boby-files.js'
+import { createInternetCard } from '../components/internet-card.js'
 import { createFolderBadge, decidirPastaTerminal } from '../components/run-origin.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
@@ -385,6 +386,11 @@ export function renderProjectDetailView({ project, onBack }) {
     const hero = createCommandsHero({ project })
     wrap.appendChild(hero.element)
 
+    // Internet logo abaixo do Servidor: ligar/desligar e o link,
+    // sem jargão. O motor fica escondido no main.
+    const internetCard = createInternetCard({ project })
+    wrap.appendChild(internetCard.element)
+
     // Ações (botões personalizados) recolhidas: sem aba própria.
     const actionsCard = document.createElement('div')
     actionsCard.className = 'card'
@@ -522,7 +528,7 @@ export function renderProjectDetailView({ project, onBack }) {
 
     return {
       element: wrap,
-      dispose: () => hero.dispose()
+      dispose: () => { hero.dispose(); internetCard.dispose() }
     }
   }
 

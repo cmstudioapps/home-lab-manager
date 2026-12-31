@@ -14,9 +14,9 @@ import {
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const manualReal = readFileSync(path.join(root, 'manual', 'boby.md'), 'utf8')
 
-const TOPICOS = ['ambiente', 'produção', 'aplicar', 'rollback', 'limites', 'comandos', 'banco-json', 'bloqueio-facial']
+const TOPICOS = ['ambiente', 'internet', 'produção', 'aplicar', 'rollback', 'limites', 'comandos', 'banco-json', 'bloqueio-facial']
 
-test('manual real: os 8 tópicos existem, cada um com resumo enxuto', () => {
+test('manual real: os 9 tópicos existem, cada um com resumo enxuto', () => {
   const topicos = parseManual(manualReal)
   assert.deepEqual(topicos.map((t) => t.nome), TOPICOS)
   for (const t of topicos) {

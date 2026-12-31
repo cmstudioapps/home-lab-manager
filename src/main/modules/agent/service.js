@@ -16,6 +16,7 @@ import * as projmonSampler from '../projmon/sampler.js'
 import { chatCompletion } from './llm-client.js'
 import { runAgentLoop, stripMarkers } from './harness.js'
 import { buildTools, TOOL_DOCS } from './tools.js'
+import * as internet from '../internet/service.js'
 import { hasPin, verifyPin } from '../facelock/service.js'
 import { listarScriptsDetalhado, lerScriptNode, apagarScriptNode } from './node-script.js'
 
@@ -263,6 +264,7 @@ async function observationSnapshot(projectId) {
     comandos: commands,
     pendente: await deploy.hasPendingChanges(projectId).catch(() => null),
     modoIsolado: deploy.getProjectDeploySettings(projectId).productionMode,
+    internet: (() => { try { const i = internet.publicState(projectId); return { ligado: i.enabled, estado: i.status, url: i.url } } catch { return null } })(),
     ramBytes: sample?.rssBytes ?? null,
     cpuPercent: sample?.cpuPercent ?? null
   }
@@ -278,6 +280,11 @@ function relevantChanges(prev, next) {
     else if (cmd.ultimoErro && cmd.ultimoErro !== before.ultimoErro) changes.push(`erro novo em "${cmd.nome}": ${cmd.ultimoErro}`)
   }
   if (!prev.pendente && next.pendente) changes.push('apareceu alteração na pasta original esperando aplicar na cópia isolada')
+  if (prev.internet && next.internet && (prev.internet.estado !== next.internet.estado || prev.internet.url !== next.internet.url)) {
+    changes.push(next.internet.url
+      ? `internet do projeto está no ar: ${next.internet.url}${prev.internet.url && prev.internet.url !== next.internet.url ? ' (o link mudou)' : ''}`
+      : `internet do projeto mudou pra ${next.internet.estado}`)
+  }
   if (next.cpuPercent != null && next.cpuPercent > 90 && (prev.cpuPercent ?? 0) <= 90) changes.push(`CPU do projeto passou de 90% (${Math.round(next.cpuPercent)}%)`)
   return changes
 }

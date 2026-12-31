@@ -332,6 +332,23 @@ const api = {
     removePerson: (id) => invoke('facelock:removePerson', id),
     verify: (frame) => invoke('facelock:verify', frame)
   },
+  internet: {
+    // Internet nativa: usuário só fala com o Home Lab. Token do
+    // domínio vai uma vez pro main e nunca volta; estado não traz
+    // token nem detalhe do motor.
+    getState: (projectId) => invoke('internet:getState', projectId),
+    setEnabled: (projectId, enabled, options) => invoke('internet:setEnabled', projectId, enabled, options ?? null),
+    setMode: (projectId, input) => invoke('internet:setMode', projectId, input),
+    setPort: (projectId, port) => invoke('internet:setPort', projectId, port ?? null),
+    retry: (projectId) => invoke('internet:retry', projectId),
+    openUrl: (projectId) => invoke('internet:openUrl', projectId),
+    ackUrlChanged: (projectId) => invoke('internet:ackUrlChanged', projectId),
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('internet:event', listener)
+      return () => ipcRenderer.removeListener('internet:event', listener)
+    }
+  },
   editors: {
     list: () => invoke('editors:list'),
     openProject: (projectId, editorId) => invoke('editors:openProject', projectId, editorId),

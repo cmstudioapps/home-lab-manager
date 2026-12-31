@@ -28,6 +28,8 @@ import { buildDeployHandlers } from './modules/deploy/handlers.js'
 import { buildEditorsHandlers } from './modules/editors/handlers.js'
 import { buildAgentHandlers } from './modules/agent/handlers.js'
 import { buildFaceLockHandlers } from './modules/facelock/handlers.js'
+import { buildInternetHandlers } from './modules/internet/handlers.js'
+import * as internetService from './modules/internet/service.js'
 import { restoreAutonomousWatchers } from './modules/agent/service.js'
 import { startUrlMonitors, stopUrlMonitors } from './modules/url-monitor/service.js'
 import * as projmonSampler from './modules/projmon/sampler.js'
@@ -311,6 +313,7 @@ async function bootstrap() {
   registerHandlers(buildEditorsHandlers())
   registerHandlers(buildAgentHandlers())
   registerHandlers(buildFaceLockHandlers())
+  registerHandlers(buildInternetHandlers())
   // Câmera só pro bloqueio facial (cadastro e destrave): permissão
   // 'media', só da janela do app e só vídeo — nunca áudio, nunca
   // outra janela/conteúdo. Qualquer outra permissão continua negada.
@@ -332,6 +335,12 @@ async function bootstrap() {
     })
   )
   restoreAutonomousWatchers()
+  internetService.startInternetWatcher()
+  internetService.onEvent((payload) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      win.webContents.send('internet:event', payload)
+    }
+  })
   startUrlMonitors()
   wireNativeThemeBroadcast()
   wireProcessEventsBroadcast()
@@ -396,6 +405,7 @@ app.on('before-quit', (event) => {
   closeAllSqlite()
   Promise.all([
     processManager.stopAll().catch((err) => console.error('processes: stopAll on before-quit failed', err)),
-    stopAllActions().catch((err) => console.error('actions: stopAll on before-quit failed', err))
+    stopAllActions().catch((err) => console.error('actions: stopAll on before-quit failed', err)),
+    internetService.stopAllInternet().catch((err) => console.error('internet: stopAll on before-quit failed', err))
   ]).finally(() => app.exit(0))
 })

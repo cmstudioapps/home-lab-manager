@@ -7,10 +7,11 @@ logs, protege a versão que está rodando de alteração surpresa e avisa
 se algo cair.
 
 O objetivo é o mínimo que dê para rodar o servidor bem — não é uma
-plataforma gigante. **Não faz túnel, não dá domínio, não hospeda nada
-fora da máquina**: se o servidor precisa ser acessível de fora, quem
-resolve isso é o próprio projeto (por exemplo, o túnel dele). O Home
-Lab só roda o servidor.
+plataforma gigante. Rodar é o trabalho dele; colocar no ar na
+internet é um interruptor opcional (desligado por padrão) no card
+**Internet** de cada projeto — o Home Lab usa o
+[cm-tunnel](https://github.com/cmstudioapps/cm-tunnel) por dentro,
+só informando a porta do servidor, e você só interage com o Home Lab.
 
 Feito para pessoas não técnicas usarem sem medo, sem esconder de quem é
 técnico o que está acontecendo: banco de dados, arquivos JSON e
@@ -118,7 +119,16 @@ onde os comandos vão mexer.
 
 ## Dentro de cada projeto
 
-- **Visão geral** — servidor primeiro: um botão iniciar/parar por
+- **Visão geral** — servidor primeiro, e logo abaixo o card
+  **Internet**: interruptor desligado por padrão; ligar (1ª vez com
+  confirmação de que qualquer pessoa com o link acessa) gera um link
+  temporário pra copiar/abrir, sem pedir nada. **Usar meu domínio**
+  é discreto e pede domínio + token uma vez só, guardado
+  criptografado no app e nunca mostrado de novo. Servidor parado
+  liga junto; parar o servidor derruba o link; religar sobe de novo
+  (link temporário pode mudar, e o card avisa). Aplicação que já vem
+  com túnel próprio é detectada e o card avisa em vez de duplicar.
+  Um botão iniciar/parar por
   comando, estado em palavras, logs ("Ver saída do servidor"), ações
   rápidas recolhidas e "Gerenciar comandos" (scripts do `package.json`
   ou manuais, ativar/desativar, editar, excluir). O botão principal
@@ -350,8 +360,13 @@ test/                        Testes (node --test)
   roda com as permissões do seu usuário, como rodaria no terminal. A
   cópia protege de alteração surpresa e de misturar desenvolvimento com
   produção — não é uma jaula de segurança contra código malicioso.
-- **Sem túnel, sem domínio, sem nuvem** — por decisão de escopo. Expor
-  o servidor é trabalho do projeto.
+- **Internet é opcional e desligada por padrão.** Ligar expõe o
+  servidor pra qualquer pessoa com o link — a 1ª vez pede confirmação
+  dizendo isso. Link temporário muda quando religa; domínio próprio
+  precisa do token do seu túnel (guardado criptografado no app) e do
+  programa `cloudflared` instalado na máquina — sem ele, o card diz o
+  que falta. O Home Lab só informa a porta do servidor pro motor
+  (cm-tunnel); nenhuma opção do CLI dele existe aqui dentro.
 - **Linux primeiro**: o pacote é `.deb`. Outros sistemas não são alvo
   atual.
 - **Fechar o app para os servidores** que ele roda (com aviso e

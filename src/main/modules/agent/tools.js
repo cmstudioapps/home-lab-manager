@@ -24,6 +24,7 @@ import { getProject, scanDataFiles } from '../projects/service.js'
 import { listCommands } from '../projects/commands-service.js'
 import * as processManager from '../processes/manager.js'
 import * as deploy from '../deploy/service.js'
+import * as internet from '../internet/service.js'
 import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
 import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
@@ -224,7 +225,8 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
           : deploy.hasDeployment(projectId)
             ? 'cópia isolada'
             : 'nada aplicado ainda — aplicar a primeira versão antes de iniciar',
-        comandos: statusLine(projectId)
+        comandos: statusLine(projectId),
+        internet: internet.publicState(projectId)
       })
     },
 
@@ -544,6 +546,25 @@ ${result.saida}`
       return `Script ${result.nome} apagado da pasta da Boby.`
     },
 
+    async estado_internet() {
+      return json(internet.publicState(projectId))
+    },
+
+    async ligar_internet() {
+      // Confirmação já aconteceu no cartão do app. Túnel próprio
+      // da aplicação nunca é duplicado por aqui: o descritor
+      // recusa antes do cartão e manda a pessoa decidir no card.
+      const state = await internet.setInternetEnabled(projectId, true, { confirmed: true })
+      return state.url
+        ? `Internet LIGADA. Link: ${state.url}`
+        : `Internet ligada (${state.phrase}). O link aparece no card Internet da Visão geral assim que o servidor subir.`
+    },
+
+    async desligar_internet() {
+      await internet.setInternetEnabled(projectId, false)
+      return 'Internet DESLIGADA. O servidor continua rodando só nesta máquina.'
+    },
+
     async resumir_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
       const files = await walkFiles(project.directory)
@@ -725,6 +746,32 @@ ${result.saida}`
           senha: senhaPin()
         }
       } catch (err) { return { erro: err.message } }
+    },
+    ligar_internet: () => {
+      const state = internet.publicState(projectId)
+      if (state.hasOwnTunnel && !state.ignoreOwnTunnel) {
+        return { erro: `Não liguei: esta aplicação já vem com túnel próprio (${state.ownTunnelReason}). Ligar o do Home Lab criaria um segundo link pro mesmo servidor. Se a pessoa quiser mesmo assim, ela decide no card Internet da Visão geral.` }
+      }
+      if (state.enabled && state.status === 'online') {
+        return { erro: `Já está no ar na internet: ${state.url}` }
+      }
+      const { isolada } = vigente()
+      return {
+        comando: `Colocar "${project.name}" no ar na internet${state.mode === 'domain' && state.domain ? ` no domínio ${state.domain}` : ' com link temporário'}. Qualquer pessoa com o link acessa esse servidor.${state.serverRunning ? '' : ' O servidor está parado e liga junto.'}`,
+        titulo: 'O Boby quer colocar no ar na internet:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+        senha: senhaPin()
+      }
+    },
+    desligar_internet: () => {
+      const state = internet.publicState(projectId)
+      if (!state.enabled) return { erro: 'A internet deste projeto já está desligada.' }
+      const { isolada } = vigente()
+      return {
+        comando: `Desligar a internet de "${project.name}"${state.url ? ` (${state.url} sai do ar)` : ''}. O servidor continua rodando só nesta máquina.`,
+        titulo: 'O Boby quer desligar a internet:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
+      }
     }
   }
   return wrapSensitiveTools(tools, descriptors, ctx.requestConfirm)
@@ -732,7 +779,7 @@ ${result.saida}`
 
 export const TOOL_DOCS = `
 Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
-- [[!consultar_manual:{"topico":"produção"}]] — resumo enxuto de um tópico do manual (ambiente, produção, aplicar, rollback, limites, comandos, banco-json, bloqueio-facial)
+- [[!consultar_manual:{"topico":"produção"}]] — resumo enxuto de um tópico do manual (ambiente, internet, produção, aplicar, rollback, limites, comandos, banco-json, bloqueio-facial)
 - [[!pesquisar_manual:{"palavra":"rollback"}]] — só trechos do manual que falam da palavra
 - [[!estado_projeto]] — nome, pasta, modo isolado e estado de cada comando
 - [[!ver_modo_isolado]] — se está no modo isolado, cópia aplicada e pendências
@@ -751,6 +798,8 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!pendencias_aplicar]] — tem alteração esperando aplicar? pastas extras (../siteweb) e sugestões? versões anteriores?
 - [[!aplicar_alteracoes]] — aplica na cópia isolada; usuário confirma na tela
 - [[!voltar_versao]] — rollback SÓ do código da cópia, banco de produção atual preservado (padrão); usuário confirma na tela. Banco junto só com {"voltarBancoJunto":true} e só quando a pessoa pedir explicitamente voltar o banco também — o cartão avisa que dado gravado depois daquela versão sai da produção ativa. Na dúvida, NÃO mande voltarBancoJunto
+- [[!estado_internet]] — internet do projeto: ligado/desligado, link, se a aplicação já vem com túnel próprio
+- [[!ligar_internet]] / [[!desligar_internet]] — coloca/tira o servidor da internet (link temporário, ou domínio já configurado no card Internet); o app pede confirmação na tela antes, com aviso de que qualquer pessoa com o link acessa. Aplicação que já vem com túnel próprio NÃO é duplicada: avisa a pessoa em vez de ligar. No modo autônomo você só observa e avisa, nunca liga sozinha
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto

@@ -61,6 +61,7 @@ export const icons = {
   beaker: `<svg viewBox="0 0 24 24" ${stroke}><path d="M9.5 3.5h5M10 3.5v6.3L5.3 18a1.6 1.6 0 0 0 1.4 2.5h10.6a1.6 1.6 0 0 0 1.4-2.5L14 9.8V3.5"/><path d="M7.8 15.5h8.4"/></svg>`,
   clock: `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>`,
   power: `<svg viewBox="0 0 24 24" ${stroke}><path d="M12 3.5v7.5"/><path d="M7.3 6.3a7.5 7.5 0 1 0 9.4 0"/></svg>`,
+  globe: `<svg viewBox="0 0 24 24" ${stroke}><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.2 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.2-3.6-8.5s1.2-6.2 3.6-8.5Z"/></svg>`,
   alertTriangle: `<svg viewBox="0 0 24 24" ${stroke}><path d="M12 4.5 2.5 20h19Z"/><path d="M12 10v4.5"/><path d="M12 17.3h.01"/></svg>`
 }
 

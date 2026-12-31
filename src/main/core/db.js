@@ -339,6 +339,26 @@ const MIGRATIONS = [
         );
       `)
     }
+  },
+  {
+    // Internet nativa (túnel) por projeto: desligado por padrão,
+    // inclusive projeto importado. O Home Lab só localiza a porta
+    // do servidor e entrega pro cm-tunnel por dentro (API
+    // programática) — usuário nunca interage com o cm-tunnel.
+    // Token do domínio próprio criptografado no mesmo esquema da
+    // chave do Boby (key-storage.js), nunca texto puro, nunca tela.
+    name: '015_internet_tunnel',
+    up(db) {
+      db.exec(`
+        ALTER TABLE projects ADD COLUMN internet_enabled INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN internet_mode TEXT NOT NULL DEFAULT 'quick';
+        ALTER TABLE projects ADD COLUMN internet_domain TEXT;
+        ALTER TABLE projects ADD COLUMN internet_token_enc TEXT;
+        ALTER TABLE projects ADD COLUMN internet_confirmed INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE projects ADD COLUMN internet_port INTEGER;
+        ALTER TABLE projects ADD COLUMN internet_ignore_own INTEGER NOT NULL DEFAULT 0;
+      `)
+    }
   }
 ]
 
