@@ -8,8 +8,24 @@ import { renderEmptyStateView } from './views/empty-state-view.js'
 import { renderSettingsView } from './views/settings-view.js'
 import { renderProjectsView } from './views/projects-view.js'
 import { renderProjectDetailView } from './views/project-detail-view.js'
-import { renderTerminalView } from './views/terminal-view.js'
-import { renderMonitorView } from './views/monitor-view.js'
+// Terminal (xterm) e Monitor (uPlot) são os pedaços pesados do
+// renderer: code-split, só baixam/carregam ao abrir a rota. Quem
+// só inicia servidor não paga isso na RAM.
+function lazyView(loader, props) {
+  const host = document.createElement('div')
+  host.className = 'lazy-view-host'
+  loader()
+    .then((mod) => {
+      if (!host.isConnected) return // navegou pra fora: não cria terminal/monitor órfão
+      const el = mod(props)
+      host.replaceWith(el)
+    })
+    .catch((err) => {
+      console.error('lazy view failed', err)
+      host.textContent = 'Não consegui abrir esta tela. Tente de novo.'
+    })
+  return host
+}
 import { initGovernorController } from './governor-controller.js'
 import { initCommandPalette } from './components/command-palette.js'
 import { createTitlebar } from './components/titlebar.js'
@@ -178,7 +194,7 @@ function buildContent() {
   // dois pulam a coluna centralizada `.content__inner`.
   if (state.route === 'terminal') {
     content.classList.add('content--flush')
-    content.appendChild(renderTerminalView({ theme: state.theme }))
+    content.appendChild(lazyView(() => import('./views/terminal-view.js').then((m) => m.renderTerminalView), { theme: state.theme }))
     return content
   }
   if (state.route === 'projects' && state.selectedProject) {
@@ -217,7 +233,7 @@ function buildContent() {
       )
     }
   } else if (state.route === 'monitor') {
-    inner.appendChild(renderMonitorView())
+    inner.appendChild(lazyView(() => import('./views/monitor-view.js').then((m) => m.renderMonitorView), {}))
   } else {
     const meta = VIEW_META[state.route] ?? { title: state.route, description: '', stage: 10 }
     inner.appendChild(

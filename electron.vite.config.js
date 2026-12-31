@@ -17,9 +17,10 @@ export default defineConfig({
         // `electron-builder install-app-deps` (wired as the npm
         // `postinstall` script), same as better-sqlite3.
         // sensive18 idem: tfjs-node nativo + modelos, require em runtime.
+        // systeminformation/tools-llm: idem, import preguiçoso.
         // cm-tunnel: import preguiçoso em runtime (só quando alguém
         // liga a internet de um projeto), nunca no bundle.
-        external: ['better-sqlite3', 'node-pty', 'sensive18', 'cm-tunnel']
+        external: ['better-sqlite3', 'node-pty', 'sensive18', 'cm-tunnel', 'systeminformation', 'tools-llm']
       }
     }
   },

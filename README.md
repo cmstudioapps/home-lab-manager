@@ -354,6 +354,18 @@ test/                        Testes (node --test)
   num SQLite local na pasta de dados do usuário; as cópias isoladas
   ficam em `deployments/<id>/` nessa mesma pasta.
 
+## Memória (ambiente limpo pros servidores)
+
+O Home Lab é o ambiente onde os servidores moram: cada MB que ele
+segura à toa falta pro projeto. Por isso os motores pesados são
+preguiçosos (reconhecimento facial, túnel, terminal, métricas e a
+Boby só carregam ao usar — e os modelos faciais são liberados depois
+do destrave), buffers de saída têm teto de linhas e de tamanho e
+são devolvidos depois que o processo morre, e nenhum polling roda
+sem necessidade (governor desligado não tem timer, internet sem
+projeto habilitado não confere nada, o sampler só lê a árvore dos
+processos gerenciados).
+
 ## Limites honestos
 
 - **Cópia isolada é isolamento por diretório, não sandbox.** O servidor

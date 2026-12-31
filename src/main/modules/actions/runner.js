@@ -29,6 +29,7 @@
 
 import { spawn } from 'node:child_process'
 import * as actionsService from './service.js'
+import { pushOutputLines, scheduleOutputCleanup } from '../../core/output-buffer.js'
 
 /** Ring-buffer cap (lines) kept per action for late subscribers. */
 const OUTPUT_BUFFER_CAP = 500
@@ -70,11 +71,7 @@ function emit(payload) {
 }
 
 function pushOutput(entry, stream, text) {
-  const lines = text.split(/\r?\n/).filter((l, i, arr) => !(i === arr.length - 1 && l === ''))
-  for (const line of lines) {
-    entry.outputBuffer.push({ stream, line, at: Date.now() })
-    if (entry.outputBuffer.length > OUTPUT_BUFFER_CAP) entry.outputBuffer.shift()
-  }
+  pushOutputLines(entry.outputBuffer, stream, text, OUTPUT_BUFFER_CAP)
 }
 
 /**
@@ -219,6 +216,7 @@ export function run(actionId) {
       success: !spawnError && code === 0,
       ...(spawnError ? { error: spawnError.message } : {})
     })
+    scheduleOutputCleanup(entry, () => registry.get(actionId) === entry)
     emit({
       type: 'status',
       actionId,

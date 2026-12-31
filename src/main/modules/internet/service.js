@@ -406,21 +406,38 @@ function enabledProjectIds() {
   return getDb().prepare('SELECT id FROM projects WHERE internet_enabled = 1').all().map((r) => r.id)
 }
 
+let watcherArmed = false
+
+// Timer de reconciliação só existe se algum projeto tem internet
+// ligada — sem nenhum, nada de consultar o banco a cada 2,5s.
+function refreshReconcileTimer() {
+  let enabled = []
+  try { enabled = enabledProjectIds() } catch { enabled = [] }
+  if (enabled.length === 0) {
+    if (reconcileTimer) { clearInterval(reconcileTimer); reconcileTimer = null }
+    return enabled
+  }
+  if (!reconcileTimer && !quitting) {
+    reconcileTimer = setInterval(() => {
+      for (const projectId of enabledProjectIds()) {
+        reconcileProject(projectId).catch((e) => console.error('internet: reconcile falhou', e))
+      }
+    }, RECONCILE_MS)
+    reconcileTimer.unref?.()
+  }
+  return enabled
+}
+
 export function startInternetWatcher() {
-  if (reconcileTimer) return
+  if (watcherArmed) return
+  watcherArmed = true
   unsubscribeProcesses = processManager.onEvent((payload) => {
     if (payload?.type !== 'status' && payload?.type !== 'exit') return
-    for (const projectId of enabledProjectIds()) {
+    for (const projectId of refreshReconcileTimer()) {
       reconcileProject(projectId).catch((e) => console.error('internet: reconcile falhou', e))
     }
   })
-  reconcileTimer = setInterval(() => {
-    for (const projectId of enabledProjectIds()) {
-      reconcileProject(projectId).catch((e) => console.error('internet: reconcile falhou', e))
-    }
-  }, RECONCILE_MS)
-  reconcileTimer.unref?.()
-  for (const projectId of enabledProjectIds()) {
+  for (const projectId of refreshReconcileTimer()) {
     reconcileProject(projectId).catch((e) => console.error('internet: reconcile falhou', e))
   }
 }
@@ -449,6 +466,7 @@ export async function setInternetEnabled(projectId, enabled, { confirmed = false
     state.status = 'off'
     state.attempts = 0
     emit(projectId)
+    refreshReconcileTimer()
     return publicState(projectId)
   }
   const own = ownTunnelInfo(projectId, project)
@@ -481,6 +499,7 @@ export async function setInternetEnabled(projectId, enabled, { confirmed = false
     }
   }
   emit(projectId)
+  refreshReconcileTimer()
   reconcileProject(projectId).catch((e) => console.error('internet: reconcile falhou', e))
   return publicState(projectId)
 }

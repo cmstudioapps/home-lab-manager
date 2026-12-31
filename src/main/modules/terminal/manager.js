@@ -23,7 +23,7 @@
 //     in the registry before any operation is applied.
 
 import os from 'node:os'
-import pty from 'node-pty'
+import { createRequire } from 'node:module'
 
 /** Default shell fallback when $SHELL isn't set (should be rare on Linux). */
 const DEFAULT_SHELL = '/bin/bash'
@@ -33,6 +33,14 @@ const MIN_DIM = 1
 const MAX_DIM = 1000
 
 let nextId = 1
+
+// node-pty é nativo e pesado: só carrega quando o primeiro terminal
+// abre. Quem só inicia servidor não paga isso na RAM.
+let ptyModule = null
+function loadPty() {
+  if (!ptyModule) ptyModule = createRequire(import.meta.url)('node-pty')
+  return ptyModule
+}
 
 /** @typedef {{ id: string, proc: import('node-pty').IPty, cols: number, rows: number }} Session */
 
@@ -89,7 +97,7 @@ export function create(options = {}) {
 
   const id = String(nextId++)
 
-  const proc = pty.spawn(shell, [], {
+  const proc = loadPty().spawn(shell, [], {
     name: 'xterm-256color',
     cols,
     rows,

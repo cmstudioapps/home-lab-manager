@@ -3,7 +3,14 @@
 // Puro/injetável de propósito: `chat` e `tools` vêm de fora, então dá
 // pra testar com mock sem chave real nem Electron.
 
-import { executeMutedTools } from 'tools-llm'
+// Preguiçoso: tools-llm só entra quando a Boby conversa de verdade.
+let executeMutedToolsPromise = null
+function loadExecuteMutedTools() {
+  if (!executeMutedToolsPromise) {
+    executeMutedToolsPromise = import('tools-llm').then((m) => m.executeMutedTools)
+  }
+  return executeMutedToolsPromise
+}
 
 const MARKER_HINT = /\[\[!?[a-zA-Z_][\w-]*(?::[^\]]*)?\]\]?/
 
@@ -97,6 +104,7 @@ export async function runAgentLoop({ chat, tools, messages, maxRounds = 20, onEv
 
     onEvent({ type: 'status', state: 'tools', round })
     state.repeatsThisRound = 0
+    const executeMutedTools = await loadExecuteMutedTools()
     const { results, errors, history } = await executeMutedTools(text, wrappedTools)
     toolCalls.push(...history)
     for (const call of history) onEvent({ type: 'tool', tool: call.tool, round })

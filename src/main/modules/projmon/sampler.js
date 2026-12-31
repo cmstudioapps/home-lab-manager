@@ -177,30 +177,39 @@ function parseProcStat(text) {
 }
 
 /**
- * Scans every /proc/<n>/stat file once, returning a map of
- * pid -> { ppid, utime, stime }. Any pid that disappears mid-scan
- * (ENOENT) is simply skipped — never thrown.
+ * Lê o stat só da árvore dos pids gerenciados (RAM/CPU é prioridade:
+ * nada de varrer /proc da máquina inteira a cada 2s). Descendentes
+ * via /proc/<pid>/task/<tid>/children, BFS a partir de cada raiz.
+ * Neto reparentado (pai morreu, ele seguiu) pode escapar — troca
+ * consciente: o número continua real pro que está na árvore, sem
+ * churn de alocação varrendo centenas de processos alheios.
  */
-async function scanAllProcStats() {
+async function scanManagedProcStats(rootPids) {
   const map = new Map()
-  let entries
-  try {
-    entries = await fs.readdir('/proc')
-  } catch {
-    return map
-  }
-  await Promise.all(
-    entries.map(async (name) => {
-      if (!/^\d+$/.test(name)) return
+  const queue = [...new Set(rootPids)]
+  const seen = new Set(queue)
+  while (queue.length > 0) {
+    const pid = queue.shift()
+    try {
+      const text = await fs.readFile(`/proc/${pid}/stat`, 'utf-8')
+      const parsed = parseProcStat(text)
+      if (parsed) map.set(parsed.pid, { ppid: parsed.ppid, utime: parsed.utime, stime: parsed.stime })
+    } catch { /* morreu no meio: fora da amostra */ }
+    let tids = []
+    try { tids = await fs.readdir(`/proc/${pid}/task`) } catch { continue }
+    for (const tid of tids) {
       try {
-        const text = await fs.readFile(`/proc/${name}/stat`, 'utf-8')
-        const parsed = parseProcStat(text)
-        if (parsed) map.set(parsed.pid, { ppid: parsed.ppid, utime: parsed.utime, stime: parsed.stime })
-      } catch {
-        // Process exited between readdir and read — ignore.
-      }
-    })
-  )
+        const children = await fs.readFile(`/proc/${pid}/task/${tid}/children`, 'utf-8')
+        for (const part of children.trim().split(/\s+/)) {
+          const childPid = Number(part)
+          if (Number.isFinite(childPid) && childPid > 0 && !seen.has(childPid)) {
+            seen.add(childPid)
+            queue.push(childPid)
+          }
+        }
+      } catch { /* thread sumiu: ignora */ }
+    }
+  }
   return map
 }
 
@@ -221,7 +230,7 @@ async function readRssKb(pid) {
 
 /**
  * Flood-fills from `rootPid` using the pid->ppid map built by
- * scanAllProcStats, returning the set of pids in the tree (including
+ * scanManagedProcStats, returning the set of pids in the tree (including
  * the root itself, even if the root pid itself has already exited by
  * the time we check — callers filter that out when reading RSS).
  * @param {number} rootPid
@@ -517,6 +526,26 @@ export function getDailyReports(projectId, range = {}) {
  * "atual" pra sempre e o governor podia agir sobre RSS do passado.
  * O histórico (historyByProject) fica — ele é passado assumido.
  */
+// Mapas de contabilidade não podem crescer pra sempre em sessão
+// longa: comando que não roda perde CPU/uptime; dia velho sai;
+// histórico guarda no máximo os 20 projetos mais recentes.
+const HISTORY_PROJECT_CAP = 20
+function pruneBookkeeping(runningCommandIds, runningProjectIds) {
+  for (const id of prevCpuByCommand.keys()) if (!runningCommandIds.has(id)) prevCpuByCommand.delete(id)
+  for (const id of lastUptimeTickByCommand.keys()) if (!runningCommandIds.has(id)) lastUptimeTickByCommand.delete(id)
+  const today = todayStr()
+  for (const [id, day] of lastCountedStartDay) if (day !== today) lastCountedStartDay.delete(id)
+  if (historyByProject.size > HISTORY_PROJECT_CAP) {
+    const byRecency = [...historyByProject.entries()]
+      .filter(([id]) => !runningProjectIds.has(id))
+      .sort((a, b) => String(a[1].at(-1)?.at ?? '').localeCompare(String(b[1].at(-1)?.at ?? '')))
+    for (const [id] of byRecency) {
+      if (historyByProject.size <= HISTORY_PROJECT_CAP) break
+      historyByProject.delete(id)
+    }
+  }
+}
+
 function pruneStaleLatest(runningProjectIds) {
   for (const projectId of latestByProject.keys()) {
     if (!runningProjectIds.has(projectId)) latestByProject.delete(projectId)
@@ -547,12 +576,13 @@ async function pollOnce() {
       // Nada rodando: nenhuma amostra "atual" pode sobrar — o
       // governor lia o RSS velho de projeto já parado.
       latestByProject.clear()
+      pruneBookkeeping(new Set(), new Set())
       return
     }
 
     let statMap
     try {
-      statMap = await scanAllProcStats()
+      statMap = await scanManagedProcStats(running.map((e) => e.pid))
     } catch (err) {
       console.error('projmon/sampler: /proc scan failed', err.message)
       statMap = new Map()
@@ -600,6 +630,7 @@ async function pollOnce() {
     }
 
     pruneStaleLatest(new Set(perProject.keys()))
+    pruneBookkeeping(new Set(running.map((e) => e.commandId)), new Set(perProject.keys()))
 
     for (const [projectId, acc] of perProject) {
       const rssBytes = acc.hasRss ? acc.rssBytes : null

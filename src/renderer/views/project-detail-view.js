@@ -47,7 +47,6 @@ import { createInternetCard } from '../components/internet-card.js'
 import { createFolderBadge, decidirPastaTerminal } from '../components/run-origin.js'
 import { renderSqliteView } from './sqlite-view.js'
 import { renderJsonView } from './json-view.js'
-import { renderTerminalView } from './terminal-view.js'
 import { createMetricChart } from '../components/metric-chart.js'
 
 const MONITOR_MAX_CHART_POINTS = 120
@@ -693,8 +692,17 @@ export function renderProjectDetailView({ project, onBack }) {
           : 'Comandos aqui mexem na pasta original.'
       barra.appendChild(nota)
       wrap.appendChild(barra)
-      terminalEl = renderTerminalView({ cwd: caminho })
+      // xterm só carrega ao abrir a aba Terminal (code-split).
+      terminalEl = document.createElement('div')
       wrap.appendChild(terminalEl)
+      import('./terminal-view.js')
+        .then((m) => {
+          if (disposed || !terminalEl.isConnected) return
+          const real = m.renderTerminalView({ cwd: caminho })
+          terminalEl.replaceWith(real)
+          terminalEl = real
+        })
+        .catch((err) => console.error('terminal-view lazy failed', err))
     }
 
     function perguntarPasta(info) {

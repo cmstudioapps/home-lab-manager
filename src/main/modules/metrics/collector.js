@@ -14,7 +14,12 @@
 // samples to all renderer windows, and a `stop()` export called from
 // `before-quit`.
 
-import si from 'systeminformation'
+// Preguiçoso: systeminformation só entra quando o Monitor abre.
+let siPromise = null
+function loadSystemInformation() {
+  if (!siPromise) siPromise = import('systeminformation').then((m) => m.default)
+  return siPromise
+}
 
 /** Ring-buffer cap (samples) kept for history / late subscribers. */
 const DEFAULT_HISTORY_CAP = 300
@@ -115,6 +120,7 @@ function sumNetworkCounters(netStats) {
  * doesn't abort the whole sample.
  */
 async function sampleOnce() {
+  const si = await loadSystemInformation()
   const [load, mem, fsSize, disksIO, netStats, temp, procs] = await Promise.all([
     safeProbe(() => si.currentLoad()),
     safeProbe(() => si.mem()),

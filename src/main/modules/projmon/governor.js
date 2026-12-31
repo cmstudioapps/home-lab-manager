@@ -21,7 +21,6 @@
 // approved ask-mode request) funnels through it exclusively.
 // =====================================================================
 
-import si from 'systeminformation'
 import * as processManager from '../processes/manager.js'
 import * as commandsService from '../projects/commands-service.js'
 import * as settingsService from './settings-service.js'
@@ -135,8 +134,16 @@ async function stopProjectCommands(projectId) {
 // it here avoids re-implementing /proc/meminfo parsing).
 // ---------------------------------------------------------------------
 
+let siPromise = null
+function loadSystemInformation() {
+  // Preguiçoso: quem nunca liga o governor não paga a lib na RAM.
+  if (!siPromise) siPromise = import('systeminformation').then((m) => m.default)
+  return siPromise
+}
+
 async function getSystemMemoryUsedPercent() {
   try {
+    const si = await loadSystemInformation()
     const mem = await si.mem()
     if (!mem || typeof mem.total !== 'number' || mem.total === 0) return null
     const used = typeof mem.active === 'number' ? mem.active : mem.used
@@ -365,13 +372,20 @@ async function evaluateTickInner(getLatestByProject) {
 /**
  * @param {() => Array<{ projectId: number, sample: object }>} getLatestByProject - sampler.getLatestByProject
  */
+let getLatestRef = null
+
 export function start(getLatestByProject) {
+  if (getLatestByProject) getLatestRef = getLatestByProject
+  // Desligado = sem timer. Nada de acordar a cada 2s pra retornar cedo.
+  if (!live.enabled) return { running: false, pollMs: live.pollMs }
   if (timer) return { running: true, pollMs: live.pollMs }
+  if (!getLatestRef) return { running: false, pollMs: live.pollMs }
   const tick = () => {
-    evaluateTick(getLatestByProject).catch((err) => console.error('projmon/governor: tick failed', err))
+    evaluateTick(getLatestRef).catch((err) => console.error('projmon/governor: tick failed', err))
   }
   tick()
   timer = setInterval(tick, live.pollMs)
+  timer.unref?.()
   return { running: true, pollMs: live.pollMs }
 }
 
@@ -391,14 +405,17 @@ export function stop() {
  * @param {() => Array<{ projectId: number, sample: object }>} getLatestByProject
  */
 export function applySettings(next, getLatestByProject) {
+  if (getLatestByProject) getLatestRef = getLatestByProject
   const pollMsChanged = next.pollMs !== live.pollMs
   live = { ...live, ...next }
-  if (pollMsChanged && timer) {
+  if (!live.enabled) {
+    stop()
+  } else if (pollMsChanged && timer) {
     clearInterval(timer)
-    const tick = () => {
-      evaluateTick(getLatestByProject).catch((err) => console.error('projmon/governor: tick failed', err))
-    }
-    timer = setInterval(tick, live.pollMs)
+    timer = null
+    start(getLatestRef)
+  } else if (!timer) {
+    start(getLatestRef)
   }
   return { ...live }
 }

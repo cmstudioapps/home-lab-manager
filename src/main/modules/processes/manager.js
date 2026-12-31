@@ -35,6 +35,7 @@ import { request as httpsRequest } from 'node:https'
 import * as commandsService from '../projects/commands-service.js'
 import { resolveCommandCwd } from '../deploy/service.js'
 import { getUxSettings } from '../../core/config.js'
+import { pushOutputLines, scheduleOutputCleanup } from '../../core/output-buffer.js'
 
 /** Ring-buffer cap (lines) kept per command for late subscribers. */
 const OUTPUT_BUFFER_CAP = 500
@@ -146,11 +147,7 @@ function emit(payload) {
 }
 
 function pushOutput(entry, stream, text) {
-  const lines = text.split(/\r?\n/).filter((l, i, arr) => !(i === arr.length - 1 && l === ''))
-  for (const line of lines) {
-    entry.outputBuffer.push({ stream, line, at: Date.now() })
-    if (entry.outputBuffer.length > OUTPUT_BUFFER_CAP) entry.outputBuffer.shift()
-  }
+  pushOutputLines(entry.outputBuffer, stream, text, OUTPUT_BUFFER_CAP)
 }
 
 /**
@@ -338,6 +335,7 @@ export function start(commandId, { fromWatchdog = false } = {}) {
     // Clean exit (code 0, no signal) is a finished task, not a crash:
     // never resurrect it. Crashes/signals/spawn failures still get
     // the watchdog.
+    scheduleOutputCleanup(entry, () => registry.get(commandId) === entry)
     if (unexpected && (spawnError || code !== 0 || signal)) scheduleWatchdogRestart(commandId)
   }
 

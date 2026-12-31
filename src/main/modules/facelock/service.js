@@ -174,9 +174,43 @@ export function removePerson(id) {
 // --- Rosto (sensive18, lazy: quem nunca usa não paga o tfjs) -------------
 
 let moderador = null
+let liberarTimer = null
+// RAM é prioridade: os modelos do tfjs são o maior bloco do app e
+// não podem morar na memória por causa de um destrave de 2 segundos.
+// Depois do último uso facial, libera; a próxima chamada recarrega
+// (leva segundos, só no destrave/cadastro). Enquanto a tela está
+// travada tentando reconhecer a cada 1,5s, cada uso adia a liberação
+// — nada de recarregar modelo a cada tentativa.
+const LIBERAR_MODELOS_MS = 30_000
+
 function obterModerador() {
   if (!moderador) moderador = createRequire(import.meta.url)('sensive18')
   return moderador
+}
+
+// Conta usos em andamento: liberar nunca acontece no meio de uma
+// inferência lenta — só 30s depois que o último uso terminou.
+let usosFaciais = 0
+async function usoFacial(fn) {
+  usosFaciais += 1
+  if (liberarTimer) { clearTimeout(liberarTimer); liberarTimer = null }
+  try {
+    return await fn(obterModerador())
+  } finally {
+    usosFaciais -= 1
+    if (usosFaciais === 0) agendarLiberacaoModelos()
+  }
+}
+
+function agendarLiberacaoModelos() {
+  if (liberarTimer) clearTimeout(liberarTimer)
+  liberarTimer = setTimeout(() => {
+    liberarTimer = null
+    const atual = moderador
+    if (!atual?.liberarModelos) return
+    atual.liberarModelos().catch(() => { /* liberar é best-effort; PIN segue valendo */ })
+  }, LIBERAR_MODELOS_MS)
+  liberarTimer.unref?.()
 }
 
 // Calibrado com prints reais do Caio no ClasseID (2026-12-29): rosto
@@ -208,7 +242,7 @@ function mensagemFalha(motivo) {
 async function checarPosicao(frame) {
   let idade
   try {
-    idade = await obterModerador().estimarIdade(frame, { includeDescriptor: false })
+    idade = await usoFacial((m) => m.estimarIdade(frame, { includeDescriptor: false }))
   } catch {
     return { ok: false, reason: 'invalid-image' }
   }
@@ -228,7 +262,7 @@ export async function enrollPerson(name, frames) {
   const posicao = await checarPosicao(lista[0])
   if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason), ...getStatus() }
 
-  const resultado = await obterModerador().cadastrarRosto(lista)
+  const resultado = await usoFacial((m) => m.cadastrarRosto(lista))
   if (!resultado.success) {
     return { ok: false, reason: resultado.reason, msg: mensagemFalha(resultado.reason), ...getStatus() }
   }
@@ -262,7 +296,7 @@ export async function verifyFace(frame) {
   if (!posicao.ok) return { ok: false, reason: posicao.reason, msg: mensagemFalha(posicao.reason) }
 
   // threshold 0: quem aplica o limiar é aqui, igual ao ClasseID.
-  const resultado = await obterModerador().buscarRosto(frame, templates, { threshold: 0 })
+  const resultado = await usoFacial((m) => m.buscarRosto(frame, templates, { threshold: 0 }))
   const melhor = resultado.bestMatch
   if (!melhor || melhor.similarity < LIMIAR_SIMILARIDADE) {
     return { ok: false, reason: 'below-threshold', msg: mensagemFalha('below-threshold') }
