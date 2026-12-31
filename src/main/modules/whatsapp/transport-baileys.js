@@ -85,6 +85,17 @@ export async function connectBaileys({ sessionDir, onQr, onOpen, onClose, onMess
       const sent = await sock.sendMessage(jid, { text: String(text).slice(0, 4000) })
       return sent?.key?.id ?? null
     },
+    // Ritmo humano: "digitando…" antes de responder e reação
+    // ocasional na mensagem — responder instantâneo em rajada
+    // tem cara de robô e o WhatsApp bane.
+    async sendPresence(jid, presence) {
+      try { await sock.sendPresenceUpdate(presence, jid) } catch { /* presença é enfeite */ }
+    },
+    async react(jid, messageId, emoji, fromMe = false) {
+      try {
+        await sock.sendMessage(jid, { react: { text: emoji, key: { remoteJid: jid, id: messageId, fromMe } } })
+      } catch { /* reação é enfeite */ }
+    },
     // Pausar/encerrar por ordem do usuário: derruba o socket e
     // libera o motor da RAM, MANTENDO as credenciais em disco —
     // religar reconecta sem QR novo. Nunca chamado sozinho.

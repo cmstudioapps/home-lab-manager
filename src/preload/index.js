@@ -361,6 +361,9 @@ const api = {
     revoke: (jid) => invoke('whatsapp:revoke', jid),
     rotatePairCode: () => invoke('whatsapp:rotatePairCode'),
     checkLibraryUpdate: () => invoke('whatsapp:checkLibraryUpdate'),
+    setOfficialNumber: (numero) => invoke('whatsapp:setOfficialNumber', numero),
+    clearOfficialNumber: () => invoke('whatsapp:clearOfficialNumber'),
+    setPacing: (config) => invoke('whatsapp:setPacing', config),
     onEvent: (callback) => {
       const listener = (_event, payload) => callback(payload)
       ipcRenderer.on('whatsapp:event', listener)

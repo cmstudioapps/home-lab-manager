@@ -94,3 +94,123 @@ export function displayNumber(jid) {
   const user = String(jid ?? '').split('@')[0].split(':')[0]
   return /^\d+$/.test(user) && !String(jid).endsWith('@lid') ? `+${user}` : user
 }
+
+// --- Número oficial único -------------------------------------------------
+// O dono pode mandar a Boby considerar APENAS um número permitido:
+// ele vira o número oficial único e qualquer outro é recusado,
+// mesmo acertando PIN, rosto ou código de pareamento. Sem número
+// oficial, vale o modo aberto: qualquer número com prova.
+
+/**
+ * Normaliza um número digitado pra só dígitos com DDI.
+ * Aceita "+55 (11) 99999-9999", "5511999999999", jid do WhatsApp.
+ * Sem DDI (10–11 dígitos), assume Brasil (+55). Inválido → null.
+ */
+export function normalizePhoneNumber(input) {
+  const raw = String(input ?? '').trim()
+  if (!raw || raw.endsWith('@lid')) return null
+  let digits = raw.split('@')[0].split(':')[0].replace(/\D/g, '')
+  if (digits.startsWith('00')) digits = digits.slice(2)
+  if (digits.length === 10 || digits.length === 11) digits = `55${digits}`
+  return digits.length >= 12 && digits.length <= 15 ? digits : null
+}
+
+export function jidForNumber(digits) {
+  return `${digits}@s.whatsapp.net`
+}
+
+/** Dígitos do telefone de um jid; LID não revela número → null. */
+export function numberFromJid(jid) {
+  const value = String(jid ?? '')
+  if (value.endsWith('@lid')) return null
+  const user = value.split('@')[0].split(':')[0]
+  return /^\d{12,15}$/.test(user) ? user : null
+}
+
+/** Com número oficial definido, só ele passa — prova não salva outro. */
+export function isOfficialSender(jid, officialDigits) {
+  if (!officialDigits) return true
+  return numberFromJid(jid) === officialDigits
+}
+
+/**
+ * Comando do dono na conversa (painel ou zap autorizado):
+ * "considere apenas esse número permitido: +55 11 99999-9999",
+ * "considere apenas esse número permitido" (o do remetente),
+ * "número oficial é +55…", "remover número oficial".
+ * Retorna { tipo:'definir', numero: dígitos|null } |
+ *         { tipo:'remover' } | null.
+ */
+export function parseOfficialNumberCommand(text) {
+  const clean = String(text ?? '').trim()
+  if (/^(remover|tirar|apagar|desativar)\s+(o\s+)?n[úu]mero oficial\b/i.test(clean)
+    || /^voltar\s+(a|para)\s+qualquer n[úu]mero\b/i.test(clean)) {
+    return { tipo: 'remover' }
+  }
+  if (/^(listar|lista|mostrar|ver)\s+(os\s+)?n[úu]meros( autorizados)?\b/i.test(clean)) {
+    return { tipo: 'listar' }
+  }
+  const revokeMatch = clean.match(
+    /^(?:remover|tirar|apagar|revogar)\s+(?:o\s+)?n[úu]mero\s*[:\-]?\s*([+\d][\d\s().-]*)/i
+  )
+  if (revokeMatch) {
+    const numero = normalizePhoneNumber(revokeMatch[1])
+    return numero ? { tipo: 'revogar', numero } : null
+  }
+  const match = clean.match(
+    /(?:considere|considera|aceite|aceita|permita|permite)\s+(?:apenas|s[óo])\s+(?:esse|este|o)?\s*n[úu]mero(?:\s+permitido)?\s*[:\-]?\s*([+\d][\d\s().-]*)?/i
+  ) || clean.match(/n[úu]mero oficial(?:\s+[úu]nico)?\s*(?:é|eh|=|:)\s*([+\d][\d\s().-]*)/i)
+    || clean.match(/(?:trava|travar|tranca|trancar)\s+(?:o\s+whatsapp\s+)?(?:no|nesse|neste)\s+n[úu]mero\s*[:\-]?\s*([+\d][\d\s().-]*)?/i)
+  if (!match) return null
+  const numero = match[1] ? normalizePhoneNumber(match[1]) : null
+  if (match[1] && !numero) return null
+  return { tipo: 'definir', numero }
+}
+
+// --- Ritmo humano ---------------------------------------------------------
+// WhatsApp bane número que responde rápido demais / em rajada,
+// cara de robô. A Boby no zap responde como pessoa: lê, mostra
+// "digitando…", demora um tempo variável proporcional ao texto,
+// espaça mensagens e reage de vez em quando. Permissão urgente
+// demora menos, mas nunca é instantânea. Configurável nos Ajustes
+// (ligado por padrão); desligar é escolha do dono, com aviso.
+
+export const PACING_MODES = ['leve', 'natural', 'calmo']
+export function normalizePacingMode(value) {
+  return PACING_MODES.includes(value) ? value : 'natural'
+}
+
+const PACING_SCALE = { leve: 0.55, natural: 1, calmo: 1.7 }
+
+/**
+ * Atraso antes de enviar, em ms. `random` injetável pra teste.
+ * kind: 'permissao' (urgente, curto) | 'resposta' | 'aviso' | 'prova'
+ */
+export function humanDelayMs({ textLength = 0, kind = 'resposta', mode = 'natural', random = Math.random } = {}) {
+  const scale = PACING_SCALE[normalizePacingMode(mode)]
+  const jitter = 0.75 + random() * 0.7 // nunca o mesmo tempo duas vezes
+  let base
+  if (kind === 'permissao') base = 1200 + random() * 1400
+  else if (kind === 'aviso') base = 1500 + random() * 2000
+  else if (kind === 'prova') base = 1600 + random() * 2200
+  else base = 1800 + Math.min(textLength, 600) * 9 + random() * 2200
+  return Math.round(Math.min(base * scale * jitter, kind === 'permissao' ? 4500 : 12000))
+}
+
+/** Espaçamento mínimo entre duas mensagens enviadas (anti-rajada). */
+export function humanGapMs({ mode = 'natural', random = Math.random } = {}) {
+  const scale = PACING_SCALE[normalizePacingMode(mode)]
+  return Math.round((1400 + random() * 2200) * scale)
+}
+
+const REACTION_EMOJIS = ['👌', '👍', '👀', '🙏']
+/** Reação ocasional (não toda mensagem — pessoa não reage a tudo). */
+export function maybeReaction({ random = Math.random, chance = 0.25 } = {}) {
+  if (random() >= chance) return null
+  return REACTION_EMOJIS[Math.floor(random() * REACTION_EMOJIS.length) % REACTION_EMOJIS.length]
+}
+
+/** Emoji ocasional no fim de confirmação curta, sem poluir. */
+export function maybeEmojiSuffix({ random = Math.random, chance = 0.3 } = {}) {
+  return random() < chance ? ' 👌' : ''
+}

@@ -4,6 +4,7 @@
 // (desligado por padrão) e números autorizados revogáveis.
 
 import { showToast } from './toast.js'
+import { confirmAction } from './confirm-dialog.js'
 
 const STATUS_TEXT = {
   desligado: 'Desligado',
@@ -22,7 +23,7 @@ export function createWhatsappSettings() {
     <div class="settings-row">
       <div>
         <div class="settings-row__label">WhatsApp da Boby</div>
-        <div class="settings-row__hint">Converse com a Boby e permita ações pelo WhatsApp. Qualquer número pode conversar: manda "ping" e prova quem é do jeito que você escolher abaixo. Não é uma integração oficial do WhatsApp — o número conectado pode ser bloqueado pelo WhatsApp.</div>
+        <div class="settings-row__hint">Converse com a Boby e permita ações pelo WhatsApp. Qualquer número pode conversar: manda "ping" e prova quem é do jeito que você escolher abaixo — ou trave num número oficial único, e só ele é aceito. Não é uma integração oficial do WhatsApp — o número conectado pode ser bloqueado pelo WhatsApp.</div>
       </div>
       <span class="status-pill" id="wa-status">Verificando…</span>
     </div>
@@ -94,6 +95,31 @@ export function createWhatsappSettings() {
     </div>
     <div class="settings-row">
       <div>
+        <div class="settings-row__label">Número oficial único (opcional)</div>
+        <div class="settings-row__hint" id="wa-official-hint">Sem número oficial, qualquer número conversa mandando "ping" e provando quem é. Travando num número, só ele conversa e autoriza — outro é recusado mesmo acertando PIN, rosto ou código. Dá pra desfazer aqui a qualquer hora.</div>
+      </div>
+      <div style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:center">
+        <input type="tel" id="wa-official-input" placeholder="+55 11 99999-9999" aria-label="Número oficial único" style="width:180px" />
+        <button type="button" class="btn" id="wa-official-set">Travar neste número</button>
+        <button type="button" class="btn" id="wa-official-clear" hidden>Voltar a qualquer número</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Ritmo humano</div>
+        <div class="settings-row__hint">Ligado por padrão, só no WhatsApp (o chat do app não muda): a Boby mostra "digitando…", demora um tempo natural e variável, espaça as mensagens e reage de vez em quando — responder instantâneo em rajada tem cara de robô e o WhatsApp pode banir o número. Permissão urgente demora menos.</div>
+      </div>
+      <div style="display:flex;gap:var(--space-2);align-items:center">
+        <select id="wa-pacing-mode" aria-label="Intensidade do ritmo humano">
+          <option value="leve">Leve</option>
+          <option value="natural">Natural</option>
+          <option value="calmo">Calmo</option>
+        </select>
+        <label class="switch"><input type="checkbox" id="wa-pacing" aria-label="Ritmo humano no WhatsApp" /><span class="switch__slider"></span></label>
+      </div>
+    </div>
+    <div class="settings-row">
+      <div>
         <div class="settings-row__label">Biblioteca do WhatsApp</div>
         <div class="settings-row__hint" id="wa-lib-hint">Versão fixada: você não precisa atualizar toda hora. Só muda numa atualização do Home Lab, se quebrar ou por segurança.</div>
       </div>
@@ -128,6 +154,14 @@ export function createWhatsappSettings() {
     $('#wa-eco-on').value = next.economy.onMinutes
     $('#wa-eco-every').value = next.economy.everyMinutes
     if (next.lastError) $('#wa-conn-hint').textContent = next.lastError
+    $('#wa-official-clear').hidden = !next.officialNumber
+    if (next.officialNumber) $('#wa-official-input').value = next.officialNumber
+    $('#wa-official-hint').textContent = next.officialNumber
+      ? `Travado no número oficial único ${next.officialNumber}: só ele conversa e autoriza pelo WhatsApp, outro número é recusado mesmo acertando PIN, rosto ou código. Pra trocar, digita outro número e trava de novo; pra desfazer, volta a qualquer número.`
+      : 'Sem número oficial, qualquer número conversa mandando "ping" e provando quem é. Travando num número, só ele conversa e autoriza — outro é recusado mesmo acertando PIN, rosto ou código. Dá pra desfazer aqui a qualquer hora.'
+    $('#wa-pacing').checked = next.pacing.enabled
+    $('#wa-pacing-mode').value = next.pacing.mode
+    $('#wa-pacing-mode').disabled = !next.pacing.enabled
     const list = $('#wa-authorized-list')
     list.replaceChildren()
     $('#wa-authorized').textContent = next.authorized.length
@@ -137,7 +171,7 @@ export function createWhatsappSettings() {
       const row = document.createElement('div')
       row.style.cssText = 'display:flex;gap:var(--space-2);align-items:center'
       const label = document.createElement('span')
-      label.textContent = person.name ? `${person.name} (${person.numero})` : person.numero
+      label.textContent = (person.name ? `${person.name} (${person.numero})` : person.numero) + (next.officialNumber && person.numero === next.officialNumber ? ' — número oficial' : '')
       const revoke = document.createElement('button')
       revoke.type = 'button'
       revoke.className = 'btn'
@@ -178,6 +212,35 @@ export function createWhatsappSettings() {
     onMinutes: Number($('#wa-eco-on').value),
     everyMinutes: Number($('#wa-eco-every').value)
   }), { title: 'Janela salva', text: 'Vale a partir da próxima janela.', variant: 'info' }))
+  $('#wa-official-set').addEventListener('click', async () => {
+    const numero = $('#wa-official-input').value.trim()
+    if (!numero) { showToast({ title: 'Falta o número', text: 'Digita com DDI e DDD, ex.: +55 11 99999-9999.', variant: 'warn' }); return }
+    const ok = await confirmAction({
+      title: 'Travar no número oficial único?',
+      message: `Só ${numero} vai conversar e autorizar pelo WhatsApp. Qualquer outro número é recusado, mesmo acertando PIN, rosto ou código.\n\nDá pra desfazer aqui nos Ajustes a qualquer hora.`,
+      confirmLabel: 'Travar neste número',
+      danger: true
+    })
+    if (!ok) return
+    act(() => window.api.whatsapp.setOfficialNumber(numero),
+      { title: 'Número oficial definido', text: 'Só ele conversa e autoriza pelo WhatsApp agora.', variant: 'info' })
+  })
+  $('#wa-official-clear').addEventListener('click', async () => {
+    const ok = await confirmAction({
+      title: 'Voltar a qualquer número?',
+      message: 'Remove o número oficial único. Qualquer número volta a poder conversar mandando "ping" e provando quem é (PIN/rosto/código).',
+      confirmLabel: 'Voltar a qualquer número'
+    })
+    if (!ok) return
+    act(() => window.api.whatsapp.clearOfficialNumber(),
+      { title: 'Número oficial removido', text: 'Qualquer número com prova volta a ser aceito.', variant: 'info' })
+  })
+  $('#wa-pacing').addEventListener('change', (e) => act(
+    () => window.api.whatsapp.setPacing({ enabled: e.target.checked }),
+    e.target.checked
+      ? { title: 'Ritmo humano ligado', text: 'A Boby responde com atraso natural e "digitando…" no WhatsApp.', variant: 'info' }
+      : { title: 'Ritmo humano desligado', text: 'Resposta instantânea tem cara de robô: o WhatsApp pode banir o número.', variant: 'warn' }))
+  $('#wa-pacing-mode').addEventListener('change', (e) => act(() => window.api.whatsapp.setPacing({ mode: e.target.value })))
   $('#wa-lib-check').addEventListener('click', async () => {
     const result = await window.api.whatsapp.checkLibraryUpdate().catch(() => null)
     if (result) $('#wa-lib-hint').textContent = result.message

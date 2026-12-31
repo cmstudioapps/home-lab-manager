@@ -236,6 +236,23 @@ pelo zap** (mesmo portão do app, selo Produção/Desenvolvimento):
 responde sim/não, com PIN ou foto do rosto quando a ação exige.
 Avisos do modo autônomo também chegam pros números autorizados.
 
+**Número oficial único (opcional):** manda pra Boby "considere
+apenas esse número permitido: +55…" (no painel ou num zap já
+autorizado), ou trava direto nos Ajustes — sempre com confirmação
+clara antes. Travado, **só esse número conversa e autoriza** pelo
+WhatsApp; qualquer outro é recusado, mesmo acertando PIN, rosto ou
+código. Trocar/remover é nos Ajustes (voltar a qualquer número com
+prova), pelo painel ou pelo próprio número oficial — ninguém fica
+trancado fora.
+
+**Ritmo humano (só no WhatsApp, chat do app não muda):** ligado por
+padrão, a Boby mostra "digitando…", demora um tempo natural e
+variável, espaça as mensagens numa fila e reage de vez em quando —
+responder instantâneo em rajada tem cara de robô e o WhatsApp pode
+banir o número. Permissão urgente demora menos, mas nunca é
+instantânea. Intensidade (leve/natural/calmo) e desligar ficam nos
+Ajustes.
+
 Memória: por padrão fica **ligado o tempo todo** depois de conectado.
 Botão **Pausar** libera a RAM mantendo as credenciais (religar não
 pede QR novo) — só desliga se você mandar. Ciclo de **economia

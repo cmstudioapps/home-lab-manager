@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   normalizeAuthMethod, isPing, proofInstructions, classifyProof,
-  formatPermissionCard, parsePermissionReply, parseProjectCommand, matchProject
+  formatPermissionCard, parsePermissionReply, parseProjectCommand, matchProject,
+  normalizePhoneNumber, numberFromJid, isOfficialSender, parseOfficialNumberCommand,
+  normalizePacingMode, humanDelayMs, humanGapMs, maybeReaction
 } from '../src/main/modules/whatsapp/core.js'
 
 test('ping e método escolhido pelo usuário', () => {
@@ -77,4 +79,74 @@ test('Ajustes por seção navegável, WhatsApp na própria seção', () => {
   assert.match(view, /containers\.boby\.appendChild\(agentCard\)/)
   assert.match(view, /containers\.bloqueio\.appendChild\(createFaceLockSettings/)
   assert.match(view, /showSection\(activeSection\)/)
+})
+
+test('número oficial único: normalização e portão', () => {
+  assert.equal(normalizePhoneNumber('+55 (11) 99999-9999'), '5511999999999')
+  assert.equal(normalizePhoneNumber('11 99999-9999'), '5511999999999') // sem DDI assume Brasil
+  assert.equal(normalizePhoneNumber('5511999999999@s.whatsapp.net'), '5511999999999')
+  assert.equal(normalizePhoneNumber('123'), null)
+  assert.equal(normalizePhoneNumber('123456789012@lid'), null)
+  assert.equal(numberFromJid('5511999999999:3@s.whatsapp.net'), '5511999999999')
+  assert.equal(numberFromJid('123456789012@lid'), null)
+  // sem oficial: qualquer um passa pro fluxo de prova
+  assert.equal(isOfficialSender('5511888888888@s.whatsapp.net', null), true)
+  // com oficial: só ele, prova de outro não salva
+  assert.equal(isOfficialSender('5511999999999@s.whatsapp.net', '5511999999999'), true)
+  assert.equal(isOfficialSender('5511888888888@s.whatsapp.net', '5511999999999'), false)
+  assert.equal(isOfficialSender('123456789012@lid', '5511999999999'), false)
+})
+
+test('comando "considere apenas esse número permitido"', () => {
+  assert.deepEqual(
+    parseOfficialNumberCommand('considere apenas esse número permitido: +55 11 99999-9999'),
+    { tipo: 'definir', numero: '5511999999999' })
+  assert.deepEqual(parseOfficialNumberCommand('considere apenas esse número permitido'),
+    { tipo: 'definir', numero: null }) // o do remetente
+  assert.deepEqual(parseOfficialNumberCommand('número oficial é +5511999999999'),
+    { tipo: 'definir', numero: '5511999999999' })
+  assert.deepEqual(parseOfficialNumberCommand('remover número oficial'), { tipo: 'remover' })
+  assert.deepEqual(parseOfficialNumberCommand('voltar a qualquer número'), { tipo: 'remover' })
+  assert.deepEqual(parseOfficialNumberCommand('listar números autorizados'), { tipo: 'listar' })
+  assert.deepEqual(parseOfficialNumberCommand('remover número +55 11 98888-7777'),
+    { tipo: 'revogar', numero: '5511988887777' })
+  assert.equal(parseOfficialNumberCommand('qual o estado do servidor?'), null)
+  assert.equal(parseOfficialNumberCommand('considere apenas esse número permitido: 123'), null)
+})
+
+test('ritmo humano: atraso variável, permissão mais curta, nunca instantâneo', () => {
+  let seed = 42
+  const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
+  const delays = Array.from({ length: 30 }, () => humanDelayMs({ textLength: 200, random }))
+  assert.ok(delays.every((d) => d >= 800 && d <= 12000))
+  assert.ok(new Set(delays).size > 3) // variável, não robô cronometrado
+  const permissao = Array.from({ length: 30 }, () => humanDelayMs({ kind: 'permissao', textLength: 500, random }))
+  assert.ok(permissao.every((d) => d >= 500 && d <= 4500)) // urgente sem ser instantâneo
+  assert.ok(humanDelayMs({ mode: 'calmo', random: () => 0.5 }) > humanDelayMs({ mode: 'leve', random: () => 0.5 }))
+  assert.equal(normalizePacingMode('x'), 'natural')
+  assert.ok(humanGapMs({ random: () => 0 }) >= 1000)
+  assert.equal(maybeReaction({ random: () => 0.9 }), null)
+  assert.ok(maybeReaction({ random: () => 0.1 }))
+})
+
+test('fiação: oficial recusa antes da prova; ritmo só no zap; saída pelo app', () => {
+  const service = readFileSync(new URL('../src/main/modules/whatsapp/service.js', import.meta.url), 'utf8')
+  // portão do oficial antes de autorizado/prova
+  assert.ok(service.indexOf('senderDigits !== official') < service.lastIndexOf('handleUnauthorized(msg)'))
+  assert.match(service, /export function setOfficialNumber/)
+  assert.match(service, /export function clearOfficialNumber/)
+  assert.match(service, /handleOfficialCommand/)
+  assert.match(service, /sendQueue/) // fila com espaçamento
+  assert.match(service, /typingWhile/)
+  assert.match(service, /pacingEnabled.*!== '0'/) // ritmo ligado por padrão
+  const transport = readFileSync(new URL('../src/main/modules/whatsapp/transport-baileys.js', import.meta.url), 'utf8')
+  assert.match(transport, /sendPresenceUpdate\('composing'|sendPresenceUpdate\(presence/)
+  assert.match(transport, /react:/)
+  const tools = readFileSync(new URL('../src/main/modules/agent/tools.js', import.meta.url), 'utf8')
+  assert.match(tools, /definir_numero_oficial_whatsapp:/) // descritor de confirmação
+  const ui = readFileSync(new URL('../src/renderer/components/whatsapp-settings.js', import.meta.url), 'utf8')
+  assert.match(ui, /Número oficial único/)
+  assert.match(ui, /Voltar a qualquer número/)
+  assert.match(ui, /Ritmo humano/)
+  assert.match(ui, /o chat do app não muda/)
 })

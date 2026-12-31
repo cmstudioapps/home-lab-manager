@@ -32,6 +32,8 @@ import { lerManual, consultarManual, pesquisarManual } from './manual.js'
 import { paginarLinhas, outlineArquivo, buscarComContexto } from './file-read.js'
 import { applyPackageJsonEdit, diffTexto, lerPackageJsonEditavel, planPackageJsonEdit } from './package-json-edit.js'
 import { SENSITIVE_TOOLS, wrapSensitiveTools } from './permission-gate.js'
+import { getOfficialNumber, setOfficialNumber, clearOfficialNumber } from '../whatsapp/official.js'
+import { normalizePhoneNumber } from '../whatsapp/core.js'
 import {
   criarERodarScriptNode, listarScriptsNode, listarScriptsResumo, editarScriptNode, apagarScriptNode,
   validarNomeScript, validarCodigo, validarArgumentos, textoConfirmacao, checarReuso
@@ -565,6 +567,26 @@ ${result.saida}`
       return 'Internet DESLIGADA. O servidor continua rodando só nesta máquina.'
     },
 
+    async estado_whatsapp() {
+      const official = getOfficialNumber()
+      return json({
+        numeroOficialUnico: official ? `+${official}` : null,
+        modo: official
+          ? 'só o número oficial conversa e autoriza pelo WhatsApp; outro número é recusado mesmo acertando PIN/rosto/código'
+          : 'qualquer número pode conversar mandando "ping" e provando quem é (PIN/rosto/código, conforme Ajustes)'
+      })
+    },
+
+    async definir_numero_oficial_whatsapp(params) {
+      const digits = setOfficialNumber(params?.numero)
+      return `Número oficial único definido: +${digits}. Só ele conversa e autoriza pelo WhatsApp — qualquer outro é recusado, mesmo acertando PIN, rosto ou código. Pra desfazer: Ajustes > WhatsApp no app, ou pedir pra remover.`
+    },
+
+    async remover_numero_oficial_whatsapp() {
+      clearOfficialNumber()
+      return 'Número oficial removido. Volto a aceitar qualquer número que mandar "ping" e provar quem é (PIN/rosto/código, conforme Ajustes).'
+    },
+
     async resumir_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
       const files = await walkFiles(project.directory)
@@ -772,6 +794,27 @@ ${result.saida}`
         titulo: 'O Boby quer desligar a internet:',
         pasta: pastaInfo(project, isolada ? 'isolada' : 'original')
       }
+    },
+    definir_numero_oficial_whatsapp: (params) => {
+      const digits = normalizePhoneNumber(params?.numero)
+      if (!digits) return { erro: 'Número inválido. Pede o número com DDI e DDD, ex.: +55 11 99999-9999, e tenta de novo.' }
+      const { isolada } = vigente()
+      return {
+        comando: `Travar o WhatsApp da Boby no número oficial único +${digits}. Só ele conversa e autoriza pelo zap — qualquer outro número é recusado, mesmo acertando PIN, rosto ou código. Dá pra desfazer nos Ajustes > WhatsApp do app.`,
+        titulo: 'O Boby quer definir o número oficial único do WhatsApp:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+        senha: senhaPin()
+      }
+    },
+    remover_numero_oficial_whatsapp: () => {
+      if (!getOfficialNumber()) return { erro: 'Não tem número oficial definido: já aceito qualquer número com prova.' }
+      const { isolada } = vigente()
+      return {
+        comando: `Remover o número oficial único (+${getOfficialNumber()}) do WhatsApp da Boby. Volta a aceitar qualquer número que mandar "ping" e provar quem é (PIN/rosto/código).`,
+        titulo: 'O Boby quer remover o número oficial do WhatsApp:',
+        pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+        senha: senhaPin()
+      }
     }
   }
   return wrapSensitiveTools(tools, descriptors, ctx.requestConfirm)
@@ -800,6 +843,9 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!voltar_versao]] — rollback SÓ do código da cópia, banco de produção atual preservado (padrão); usuário confirma na tela. Banco junto só com {"voltarBancoJunto":true} e só quando a pessoa pedir explicitamente voltar o banco também — o cartão avisa que dado gravado depois daquela versão sai da produção ativa. Na dúvida, NÃO mande voltarBancoJunto
 - [[!estado_internet]] — internet do projeto: ligado/desligado, link, se a aplicação já vem com túnel próprio
 - [[!ligar_internet]] / [[!desligar_internet]] — coloca/tira o servidor da internet (link temporário, ou domínio já configurado no card Internet); o app pede confirmação na tela antes, com aviso de que qualquer pessoa com o link acessa. Aplicação que já vem com túnel próprio NÃO é duplicada: avisa a pessoa em vez de ligar. No modo autônomo você só observa e avisa, nunca liga sozinha
+- [[!estado_whatsapp]] — número oficial único do WhatsApp (se houver) ou modo qualquer número com prova
+- [[!definir_numero_oficial_whatsapp:{"numero":"+55 11 99999-9999"}]] — SÓ quando a pessoa mandar considerar apenas um número permitido: trava o WhatsApp nesse número oficial único, outro número é recusado mesmo acertando PIN/rosto/código; o app pede confirmação (e PIN, se houver) antes de travar. Sem número na mensagem, pergunta qual é — nunca inventa
+- [[!remover_numero_oficial_whatsapp]] — volta a aceitar qualquer número com prova; confirmação na tela antes
 - [[!porta_uptime]] — porta, no ar desde quando, responde HTTP?
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto

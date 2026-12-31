@@ -34,7 +34,9 @@ export const SENSITIVE_TOOLS = Object.freeze([
   'editar_script_node',
   'apagar_script_node',
   'ligar_internet',
-  'desligar_internet'
+  'desligar_internet',
+  'definir_numero_oficial_whatsapp',
+  'remover_numero_oficial_whatsapp'
 ])
 
 // Chaves que o modelo poderia tentar usar pra fingir aprovação ou
@@ -64,7 +66,9 @@ const DENIALS = {
   editar_script_node: 'O usuário NÃO aprovou a edição do script. Não insista.',
   apagar_script_node: 'O usuário NÃO aprovou apagar o script. Não insista.',
   ligar_internet: 'O usuário NÃO aprovou colocar no ar na internet. Não insista nem tente de outro jeito.',
-  desligar_internet: 'O usuário NÃO aprovou desligar a internet. Não insista.'
+  desligar_internet: 'O usuário NÃO aprovou desligar a internet. Não insista.',
+  definir_numero_oficial_whatsapp: 'O usuário NÃO aprovou travar no número oficial. Não insista nem tente de outro jeito.',
+  remover_numero_oficial_whatsapp: 'O usuário NÃO aprovou remover o número oficial. Não insista.'
 }
 
 function denialFor(name) {

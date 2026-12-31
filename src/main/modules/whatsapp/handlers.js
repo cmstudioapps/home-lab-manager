@@ -1,6 +1,7 @@
 import {
   getStatus, connect, pause, resume, disconnect, setMethod,
-  setEconomy, revokeAuthorized, rotatePairCode, checkLibraryUpdate
+  setEconomy, revokeAuthorized, rotatePairCode, checkLibraryUpdate,
+  setOfficialNumber, clearOfficialNumber, setPacing
 } from './service.js'
 
 export function buildWhatsappHandlers() {
@@ -15,6 +16,9 @@ export function buildWhatsappHandlers() {
     'whatsapp:setEconomy': (_e, config) => setEconomy(config ?? {}),
     'whatsapp:revoke': (_e, jid) => revokeAuthorized(jid),
     'whatsapp:rotatePairCode': () => rotatePairCode(),
-    'whatsapp:checkLibraryUpdate': () => checkLibraryUpdate()
+    'whatsapp:checkLibraryUpdate': () => checkLibraryUpdate(),
+    'whatsapp:setOfficialNumber': (_e, numero) => setOfficialNumber(numero),
+    'whatsapp:clearOfficialNumber': () => clearOfficialNumber(),
+    'whatsapp:setPacing': (_e, config) => setPacing(config ?? {})
   }
 }
