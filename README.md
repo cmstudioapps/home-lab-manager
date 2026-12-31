@@ -366,6 +366,15 @@ sem necessidade (governor desligado não tem timer, internet sem
 projeto habilitado não confere nada, o sampler só lê a árvore dos
 processos gerenciados).
 
+**Memória é prioridade de implementação e critério de revisão de
+pull request.** Toda atualização — venha de quem vier — é avaliada
+também por quanto de RAM ela segura e por quanto tempo: motor
+pesado carrega preguiçoso (só ao usar) e libera depois do uso,
+buffer tem teto, polling só roda sob demanda e nada entra na
+abertura do app sem necessidade. PR que segura memória à toa volta
+para ajuste, mesmo funcionando. O checklist completo está no
+[`CONTRIBUTING.md`](CONTRIBUTING.md) e no template de pull request.
+
 ## Limites honestos
 
 - **Cópia isolada é isolamento por diretório, não sandbox.** O servidor
