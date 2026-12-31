@@ -1,4 +1,4 @@
-import { parseCommandLine } from '../projects/handlers.js';
+import { parseCommandLine, assertNoneRunning } from '../projects/handlers.js';
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 // IPC handlers for the actions:* channel namespace — Stage 6.
@@ -112,6 +112,7 @@ export function buildActionsHandlers() {
 
     'actions:delete': async (_event, id) => {
       assertPositiveInteger(id, 'id')
+      assertNoneRunning([runner.status(id)], 'Esta ação está rodando. Pare antes de excluir.')
       return actionsService.deleteAction(id)
     },
 
