@@ -67,3 +67,14 @@ test('fiação: Baileys fixado, lazy, isolado; pausa/economia padrão desligada'
   assert.match(ui, /Fora da janela, a Boby demora pra responder/)
   assert.match(ui, /fica ligado o tempo todo/)
 })
+
+test('Ajustes por seção navegável, WhatsApp na própria seção', () => {
+  const view = readFileSync(new URL('../src/renderer/views/settings-view.js', import.meta.url), 'utf8')
+  for (const label of ['Geral', 'Servidores', 'Bloqueio facial', 'Boby', 'WhatsApp']) {
+    assert.match(view, new RegExp(`label: '${label}'`))
+  }
+  assert.match(view, /containers\.whatsapp\.appendChild\(createWhatsappSettings\(\)\)/)
+  assert.match(view, /containers\.boby\.appendChild\(agentCard\)/)
+  assert.match(view, /containers\.bloqueio\.appendChild\(createFaceLockSettings/)
+  assert.match(view, /showSection\(activeSection\)/)
+})

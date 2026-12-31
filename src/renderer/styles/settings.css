@@ -133,3 +133,54 @@
 .settings-row__hint--error {
   color: var(--color-danger);
 }
+
+/* -- Navegação por seção dos Ajustes ---------------------------------- */
+
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--space-2) 0;
+  background: var(--color-bg);
+}
+
+.settings-nav__btn {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-full);
+  padding: 7px var(--space-4);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-nav__btn:hover {
+  color: var(--color-text-primary);
+}
+
+.settings-nav__btn--active {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.settings-section__head {
+  margin: 0 0 var(--space-3);
+}
+
+.settings-section__title {
+  font-size: var(--text-lg, 18px);
+  margin: 0;
+  color: var(--color-text-primary);
+}
+
+.settings-section__hint {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin: 2px 0 0;
+}

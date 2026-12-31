@@ -24,6 +24,54 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
   `
   section.appendChild(header)
 
+  // Ajustes por seção: muita informação numa página só confunde.
+  // Navegação simples no topo, uma seção por vez, mesma identidade
+  // visual e nenhuma função perdida — só organizada.
+  const SECTIONS = [
+    { id: 'geral', label: 'Geral', hint: 'Aparência e abertura do aplicativo.' },
+    { id: 'servidores', label: 'Servidores', hint: 'Religar se cair, automações e memória RAM.' },
+    { id: 'bloqueio', label: 'Bloqueio facial', hint: 'Travar o app e destravar pelo rosto ou PIN.' },
+    { id: 'boby', label: 'Boby', hint: 'Provedor, chave e comportamento da agente.' },
+    { id: 'whatsapp', label: 'WhatsApp', hint: 'Conversar com a Boby e permitir ações pelo zap.' }
+  ]
+  const nav = document.createElement('nav')
+  nav.className = 'settings-nav'
+  nav.setAttribute('aria-label', 'Seções dos Ajustes')
+  const containers = {}
+  const navButtons = {}
+  let activeSection = localStorage.getItem('homelab:settingsSection')
+  if (!SECTIONS.some((item) => item.id === activeSection)) activeSection = 'geral'
+  function showSection(id) {
+    activeSection = id
+    localStorage.setItem('homelab:settingsSection', id)
+    for (const item of SECTIONS) {
+      containers[item.id].hidden = item.id !== id
+      navButtons[item.id].classList.toggle('settings-nav__btn--active', item.id === id)
+      navButtons[item.id].setAttribute('aria-current', item.id === id ? 'true' : 'false')
+    }
+  }
+  for (const item of SECTIONS) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'settings-nav__btn'
+    btn.textContent = item.label
+    btn.addEventListener('click', () => showSection(item.id))
+    nav.appendChild(btn)
+    navButtons[item.id] = btn
+    const wrap = document.createElement('div')
+    wrap.className = 'settings-section'
+    wrap.dataset.section = item.id
+    const head = document.createElement('div')
+    head.className = 'settings-section__head'
+    head.innerHTML = `<h2 class="settings-section__title"></h2><p class="settings-section__hint"></p>`
+    head.querySelector('.settings-section__title').textContent = item.label
+    head.querySelector('.settings-section__hint').textContent = item.hint
+    wrap.appendChild(head)
+    containers[item.id] = wrap
+  }
+  section.appendChild(nav)
+  for (const item of SECTIONS) section.appendChild(containers[item.id])
+
   const card = document.createElement('div')
   card.className = 'card'
 
@@ -117,7 +165,7 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
   `
   card.appendChild(statusRow)
 
-  section.appendChild(card)
+  containers.geral.appendChild(card)
 
   // UX simples: religar sozinho (watchdog)
   const uxCard = document.createElement('div')
@@ -171,22 +219,22 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
   }).catch(() => {
     for (const { key } of uxRows) uxInputs[key].disabled = false
   })
-  section.appendChild(uxCard)
+  containers.servidores.appendChild(uxCard)
 
   // Automações — right below the autostart toggle on purpose: the
   // `boot` trigger type explicitly depends on "Abrir ao iniciar o
   // sistema" above, so keeping both in the same view/scroll keeps that
   // relationship visible without jumping between pages.
-  section.appendChild(createAutomationsSection())
+  containers.servidores.appendChild(createAutomationsSection())
 
   // Gerenciamento de RAM — global governor settings (window.api.projmon.*).
   // Per-project priority/limit/autoManage lives in each project's own
   // Monitor tab; this card only controls the master switch + mode +
   // system-wide threshold that the governor evaluates against.
-  section.appendChild(createGovernorSettingsSection())
+  containers.servidores.appendChild(createGovernorSettingsSection())
 
   // Bloqueio facial do app: pessoas, PIN de reserva, inatividade.
-  section.appendChild(createFaceLockSettings({ onStatusChanged: onFaceLockChanged }))
+  containers.bloqueio.appendChild(createFaceLockSettings({ onStatusChanged: onFaceLockChanged }))
 
   // Boby: provedor + chave/modelo por provedor. A chave é digitada
   // aqui, vai pro main e nunca volta — a tela só sabe se tem chave
@@ -248,10 +296,10 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
       <label class="switch"><input type="checkbox" id="agent-scripts-temporary-input" aria-label="Arquivos da Boby temporários" /><span class="switch__slider"></span></label>
     </div>
   `
-  section.appendChild(agentCard)
+  containers.boby.appendChild(agentCard)
 
   // WhatsApp da Boby: QR, método de autorização, pausa/economia.
-  section.appendChild(createWhatsappSettings())
+  containers.whatsapp.appendChild(createWhatsappSettings())
 
   const keyStatus = agentCard.querySelector('#agent-key-status')
   const storageHint = agentCard.querySelector('#agent-storage-hint')
@@ -410,5 +458,6 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
     }
   })
 
+  showSection(activeSection)
   return { element: section, themeToggleEl }
 }
