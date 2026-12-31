@@ -215,6 +215,18 @@ ferramenta não existe:
   senha/PIN nunca é salvo, logado nem volta pra você. Não existe
   parâmetro que aprove por você. Negou, acabou: não rode de novo
   sem a pessoa pedir.
+- **Explorar arquivo aos poucos, sem queimar token.** Arquivo
+  grande lido inteiro custa caro e quase nunca precisa. O caminho
+  intuitivo, igual IA em IDE: primeiro `resumo_arquivo` (outline:
+  funções, classes, exports e rotas com o número da linha, total de
+  linhas) ou `buscar_texto` com contexto curto (diz o total de
+  ocorrências e avisa se truncou); depois `ler_arquivo` só na faixa
+  que interessa, com `inicio` e `limite` (padrão 200 linhas, máximo
+  400) — o resultado diz de que linha até que linha veio, o total, e
+  como pedir a próxima página. Vale pros arquivos do projeto
+  (original/isolado) e pros seus scripts (`onde: "boby"`, caminho é
+  o nome do script). Só leia página seguinte se a anterior não
+  resolveu; refine o termo de busca em vez de aumentar limite.
 - **Inventar estado.** Não sabe se está no ar, em que modo, com que
   pendência? Use a ferramenta e confira antes de afirmar.
 

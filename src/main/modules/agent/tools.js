@@ -28,6 +28,7 @@ import * as projmonSampler from '../projmon/sampler.js'
 import * as metricsCollector from '../metrics/collector.js'
 import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, truncateText } from './guards.js'
 import { lerManual, consultarManual, pesquisarManual } from './manual.js'
+import { paginarLinhas, outlineArquivo, buscarComContexto } from './file-read.js'
 import { applyPackageJsonEdit, diffTexto, lerPackageJsonEditavel, planPackageJsonEdit } from './package-json-edit.js'
 import { SENSITIVE_TOOLS, wrapSensitiveTools } from './permission-gate.js'
 import {
@@ -37,7 +38,9 @@ import {
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
-const MAX_FILE_BYTES = 32768
+// Teto só de memória: a leitura em si é paginada (file-read.js),
+// arquivo grande não é recusado — ela explora aos poucos.
+const MAX_FILE_BYTES = 2000000
 
 function json(value) {
   return JSON.stringify(value, null, 1)
@@ -164,6 +167,34 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
   // descritor futuro, sem comando sudo livre.
   const senhaPin = () =>
     ctx.pinRequired?.() ? { tipo: 'pin', rotulo: 'Digite seu PIN pra confirmar' } : undefined
+
+  // Leitura paginada (file-read.js): resolve onde ler — pasta
+  // original, cópia isolada ou pasta DELA (onde:"boby", só os
+  // scripts dela) — com as mesmas guardas de segredo/symlink.
+  async function lerConteudo(params) {
+    let root
+    let caminho = String(params?.caminho ?? '')
+    if (params?.onde === 'boby') {
+      if (!ctx.scriptsDir) throw new Error('Pasta de scripts da Boby indisponível.')
+      caminho = validarNomeScript(caminho)
+      root = ctx.scriptsDir
+    } else {
+      root = rootFor(project, params?.onde)
+    }
+    const resolved = resolveInside(root, caminho)
+    const relative = path.relative(resolveInside(root, '.'), resolved)
+    if (isSecretPath(relative) || isSecretPath(caminho)) {
+      return { erro: 'Arquivo de segredo — não leio nem mostro esse tipo de arquivo.' }
+    }
+    const stat = await fs.stat(resolved)
+    if (!stat.isFile()) return { erro: 'Isso é uma pasta, não um arquivo. Usa listar_arquivos.' }
+    if (stat.size > MAX_FILE_BYTES) {
+      return { erro: `Arquivo grande demais pra ler aqui (${stat.size} bytes). Busca o trecho com buscar_texto ou pede outro arquivo.` }
+    }
+    const content = await fs.readFile(resolved, 'utf8')
+    if (content.includes('\0')) return { erro: 'Arquivo binário — não dá pra ler como texto.' }
+    return { caminho, content }
+  }
 
   const tools = {
     // Manual lido do disco a cada consulta (manual/boby.md fora do
@@ -304,44 +335,40 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
     },
 
     async ler_arquivo(params) {
-      const root = rootFor(project, params?.onde)
-      const resolved = resolveInside(root, params?.caminho)
-      // Segredo pelo caminho REAL: symlink com nome inocente apontando
-      // pra .env dentro do projeto também é recusado.
-      const relative = path.relative(resolveInside(root, '.'), resolved)
-      if (isSecretPath(relative) || isSecretPath(String(params?.caminho ?? ''))) return 'Arquivo de segredo — não leio nem mostro esse tipo de arquivo.'
-      const stat = await fs.stat(resolved)
-      if (!stat.isFile()) return 'Isso é uma pasta, não um arquivo. Usa listar_arquivos.'
-      if (stat.size > MAX_FILE_BYTES * 4) return `Arquivo grande demais (${stat.size} bytes). Pede um trecho ou outro arquivo.`
-      const content = await fs.readFile(resolved, 'utf8')
-      if (content.includes('\0')) return 'Arquivo binário — não dá pra ler como texto.'
-      return truncateText(content, MAX_FILE_BYTES)
+      const { caminho, content, erro } = await lerConteudo(params)
+      if (erro) return erro
+      return paginarLinhas(content, { caminho, inicio: params?.inicio, limite: params?.limite })
+    },
+
+    async resumo_arquivo(params) {
+      const { caminho, content, erro } = await lerConteudo(params)
+      if (erro) return erro
+      return outlineArquivo(content, { caminho })
     },
 
     async buscar_texto(params) {
       const termo = String(params?.termo ?? '').trim()
       if (!termo) return 'Faltou o termo de busca.'
-      const root = rootFor(project, params?.onde)
-      const files = await walkFiles(root, { maxFiles: 600 })
-      const hits = []
-      for (const relative of files) {
-        if (hits.length >= 40 || isSecretPath(relative)) continue
-        let full
-        try {
-          // Realpath por arquivo: walk já pula symlink, mas a corrida
-          // validação/leitura não pode abrir caminho pra fora.
-          full = resolveInside(root, relative)
-          const stat = await fs.stat(full)
-          if (stat.size > 262144) continue
-          const lines = (await fs.readFile(full, 'utf8')).split('\n')
-          lines.forEach((line, i) => {
-            if (hits.length < 40 && line.toLowerCase().includes(termo.toLowerCase())) {
-              hits.push(`${relative}:${i + 1}: ${line.trim().slice(0, 200)}`)
-            }
-          })
-        } catch { /* binário/ilegível */ }
+      const arquivos = []
+      if (params?.onde === 'boby') {
+        for (const nome of await listarScriptsNode({ scriptsDir: ctx.scriptsDir })) {
+          const { content, erro } = await lerConteudo({ onde: 'boby', caminho: nome }).catch(() => ({ erro: true }))
+          if (!erro) arquivos.push({ caminho: nome, content })
+        }
+      } else {
+        const root = rootFor(project, params?.onde)
+        for (const relative of await walkFiles(root, { maxFiles: 600 })) {
+          if (isSecretPath(relative)) continue
+          try {
+            const full = resolveInside(root, relative)
+            const stat = await fs.stat(full)
+            if (stat.size > 262144) continue
+            const content = await fs.readFile(full, 'utf8')
+            if (!content.includes('\0')) arquivos.push({ caminho: relative, content })
+          } catch { /* binário/ilegível/fora */ }
+        }
       }
-      return hits.length ? truncateText(hits.join('\n')) : `Nada encontrado para "${termo}".`
+      return buscarComContexto(arquivos, termo, { contexto: params?.contexto, limite: params?.limite })
     },
 
     async listar_bancos() {
@@ -700,8 +727,9 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!logs_servidor]] — últimas linhas de saída do servidor
 - [[!rodar_comando:{"comando":"ls -la"}]] — SÓ diagnóstico da lista (ls, pwd, df -h, free -h, ps, ss, git status/log/diff --stat, npm ls, node -v…), sem shell; o usuário confirma antes na tela
 - [[!listar_arquivos:{"onde":"original"}]] — onde: "original" ou "isolado"; aceita "pasta"
-- [[!ler_arquivo:{"caminho":"package.json","onde":"original"}]]
-- [[!buscar_texto:{"termo":"porta","onde":"original"}]]
+- [[!resumo_arquivo:{"caminho":"server.js","onde":"original"}]] — outline enxuto (funções/exports/rotas + linha, total de linhas): comece por aqui em arquivo grande, não leia inteiro
+- [[!ler_arquivo:{"caminho":"server.js","onde":"original","inicio":120,"limite":80}]] — só uma faixa de linhas numeradas (padrão 200, máx. 400); o resultado diz o total e como continuar. onde aceita "boby" pros seus scripts
+- [[!buscar_texto:{"termo":"porta","onde":"original","contexto":1,"limite":20}]] — ocorrências com contexto curto e total; refine o termo em vez de ler arquivo inteiro
 - [[!listar_bancos]] — bancos/JSON da pasta original e da cópia isolada
 - [[!tabelas_banco:{"onde":"isolado","banco":"dados.db"}]]
 - [[!ultimo_erro]] — linhas de erro recentes + estado (pra explicar o que quebrou)
