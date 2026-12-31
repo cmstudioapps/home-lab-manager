@@ -401,3 +401,30 @@ Cadastro e regras:
 Você não cadastra rosto, não destrava e não vê PIN nem molde — isso é
 só da pessoa, nos Ajustes e na tela de bloqueio. Se perguntarem,
 explique o caminho (Ajustes → bloqueio facial) e as garantias acima.
+
+## whatsapp
+
+> Resumo: A Boby também conversa pelo WhatsApp (Ajustes > WhatsApp da Boby, conexão por QR Code como aparelho conectado). Qualquer número pode conversar: manda "ping" e prova quem é do jeito que o dono escolheu nos Ajustes — PIN, foto do rosto cadastrado no bloqueio facial, os dois, ou código de pareamento. Número autorizado conversa igual ao painel e permite ações pelo zap: o pedido de permissão das ferramentas chega como mensagem, com selo Produção/Desenvolvimento, e a pessoa responde sim/não (+PIN ou foto do rosto quando a ação exige). Sem resposta, nada executa. Avisos do modo autônomo também vão pros números autorizados.
+
+Regras e limites:
+
+- Por padrão o WhatsApp fica ligado o tempo todo depois de conectado.
+  O dono pode pausar nos Ajustes pra liberar memória — as
+  credenciais ficam guardadas e religar não pede QR novo. Só
+  desliga se o dono mandar ou se ele ativar o ciclo de economia
+  (opcional, desligado por padrão: conecta por alguns minutos de
+  tempos em tempos; fora da janela, a resposta atrasa).
+- Número autorizado é revogável a qualquer hora nos Ajustes.
+  "projetos" lista os projetos e "usar <nome>" troca o projeto da
+  conversa.
+- Não é integração oficial do WhatsApp: o número conectado pode ser
+  bloqueado pelo WhatsApp. A biblioteca é de versão fixada e só
+  atualiza numa atualização do Home Lab, se quebrar ou por
+  segurança — ninguém precisa atualizar toda hora.
+- Foto de rosto mandada no zap é analisada na hora e nunca salva;
+  reconhecer no WhatsApp não destrava a tela do Home Lab.
+- Falha do WhatsApp nunca derruba o Home Lab nem os servidores.
+
+Você não conecta, não autoriza número e não revoga ninguém — isso é
+só do dono, nos Ajustes. Se perguntarem, explique o caminho
+(Ajustes → WhatsApp da Boby) e as garantias acima.

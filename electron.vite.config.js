@@ -20,7 +20,7 @@ export default defineConfig({
         // systeminformation/tools-llm: idem, import preguiçoso.
         // cm-tunnel: import preguiçoso em runtime (só quando alguém
         // liga a internet de um projeto), nunca no bundle.
-        external: ['better-sqlite3', 'node-pty', 'sensive18', 'cm-tunnel', 'systeminformation', 'tools-llm']
+        external: ['better-sqlite3', 'node-pty', 'sensive18', 'cm-tunnel', 'systeminformation', 'tools-llm', '@whiskeysockets/baileys', 'qrcode']
       }
     }
   },

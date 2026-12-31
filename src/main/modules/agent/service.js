@@ -99,6 +99,28 @@ export function resolveConfirm(requestId, approved, senha) {
   return { ok: true }
 }
 
+/**
+ * Aprova uma confirmação cuja prova já foi conferida no main por
+ * outro canal do app (WhatsApp: rosto reconhecido ou PIN conferido
+ * lá). Só código do main chama isto — modelo e renderer não têm
+ * acesso. A senha entregue ao portão é um marcador interno, nunca
+ * o PIN/rosto de verdade.
+ */
+export function resolveConfirmVerified(requestId, approved) {
+  const pending = pendingConfirms.get(requestId)
+  if (!pending) return { ok: true }
+  pendingConfirms.delete(requestId)
+  pending.resolve(approved ? { aprovado: true, senha: 'verificado-no-app' } : false)
+  return { ok: true }
+}
+
+const autonomousListeners = new Set()
+/** Avisos do modo autônomo pra outros canais do app (WhatsApp). */
+export function onAutonomousMessage(listener) {
+  autonomousListeners.add(listener)
+  return () => autonomousListeners.delete(listener)
+}
+
 export function cancel(projectId) {
   runningByProject.get(projectId)?.abort()
   return { ok: true }
@@ -320,6 +342,9 @@ async function autonomousTick(projectId) {
     if (clean) {
       saveMessage(projectId, 'assistant', clean)
       broadcast(projectId, { type: 'autonomous', text: clean })
+      for (const listener of autonomousListeners) {
+        try { listener(projectId, clean) } catch { /* canal externo não derruba o aviso */ }
+      }
     }
   } catch {
     // Sem chave/saldo/rede: fica quieto, tenta na próxima mudança.

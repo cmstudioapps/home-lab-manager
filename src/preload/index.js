@@ -350,6 +350,23 @@ const api = {
       return () => ipcRenderer.removeListener('internet:event', listener)
     }
   },
+  whatsapp: {
+    getStatus: () => invoke('whatsapp:getStatus'),
+    connect: () => invoke('whatsapp:connect'),
+    pause: () => invoke('whatsapp:pause'),
+    resume: () => invoke('whatsapp:resume'),
+    disconnect: () => invoke('whatsapp:disconnect'),
+    setMethod: (method) => invoke('whatsapp:setMethod', method),
+    setEconomy: (config) => invoke('whatsapp:setEconomy', config),
+    revoke: (jid) => invoke('whatsapp:revoke', jid),
+    rotatePairCode: () => invoke('whatsapp:rotatePairCode'),
+    checkLibraryUpdate: () => invoke('whatsapp:checkLibraryUpdate'),
+    onEvent: (callback) => {
+      const listener = (_event, payload) => callback(payload)
+      ipcRenderer.on('whatsapp:event', listener)
+      return () => ipcRenderer.removeListener('whatsapp:event', listener)
+    }
+  },
   editors: {
     list: () => invoke('editors:list'),
     openProject: (projectId, editorId) => invoke('editors:openProject', projectId, editorId),

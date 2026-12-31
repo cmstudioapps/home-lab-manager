@@ -6,6 +6,7 @@ import { createThemeToggle } from '../components/theme-toggle.js'
 import { createAutomationsSection } from '../components/automations-section.js'
 import { createGovernorSettingsSection } from '../components/governor-settings-section.js'
 import { createFaceLockSettings } from '../components/face-lock-settings.js'
+import { createWhatsappSettings } from '../components/whatsapp-settings.js'
 import { showToast } from '../components/toast.js'
 
 /**
@@ -248,6 +249,9 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
     </div>
   `
   section.appendChild(agentCard)
+
+  // WhatsApp da Boby: QR, método de autorização, pausa/economia.
+  section.appendChild(createWhatsappSettings())
 
   const keyStatus = agentCard.querySelector('#agent-key-status')
   const storageHint = agentCard.querySelector('#agent-storage-hint')

@@ -359,6 +359,24 @@ const MIGRATIONS = [
         ALTER TABLE projects ADD COLUMN internet_ignore_own INTEGER NOT NULL DEFAULT 0;
       `)
     }
+  },
+  {
+    // WhatsApp da Boby: números autorizados a conversar/permitir
+    // pelo zap (prova por código/PIN/rosto, conforme o usuário
+    // escolheu nos Ajustes). Revogável a qualquer hora. A sessão
+    // do aparelho conectado mora em userData (arquivos 600), não
+    // aqui; configurações whatsapp.* ficam em settings.
+    name: '016_whatsapp_boby',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS whatsapp_authorized (
+          jid TEXT PRIMARY KEY,
+          name TEXT,
+          project_id INTEGER,
+          authorized_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        );
+      `)
+    }
   }
 ]
 

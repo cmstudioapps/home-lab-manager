@@ -356,3 +356,27 @@ export async function verifyFace(frame) {
   locked = false
   return { ok: true, name: pessoa?.name ?? '', ...getStatus() }
 }
+
+/**
+ * Reconhece um rosto numa foto qualquer (ex.: foto mandada no
+ * WhatsApp pra autorizar número/permissão, se o usuário escolheu
+ * rosto nos Ajustes). Sem checagem de oval — foto de celular não
+ * vem enquadrada — mas mesmo limiar 0,65 + margem. NÃO destrava
+ * o app: autorizar no WhatsApp não abre a tela do Home Lab.
+ * A foto é analisada na hora e nunca salva.
+ */
+export async function recognizeFace(frame) {
+  const templates = loadTemplates()
+  if (!templates.length) return { ok: false, reason: 'nenhum-cadastrado' }
+  let resultado
+  try {
+    resultado = await usoFacial((m) => m.buscarRosto(frame, templates, { threshold: 0 }))
+  } catch (err) {
+    return classificarErroFacial(err, 'buscarRosto (whatsapp)')
+  }
+  const melhor = resultado.bestMatch
+  if (!melhor || melhor.similarity < LIMIAR_SIMILARIDADE) return { ok: false, reason: 'below-threshold' }
+  if (resultado.marginToSecondBest !== null && resultado.marginToSecondBest < MARGEM_MINIMA) return { ok: false, reason: 'ambiguo' }
+  const pessoa = templates.find((t) => t.id === melhor.id)
+  return { ok: true, name: pessoa?.name ?? '' }
+}

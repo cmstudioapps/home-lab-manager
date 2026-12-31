@@ -101,11 +101,13 @@
     ]
   },
   "dependencies": {
+    "@whiskeysockets/baileys": "7.4.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "better-sqlite3": "^11.10.0",
     "cm-tunnel": "^1.10.1",
     "node-pty": "^1.1.0",
+    "qrcode": "1.5.4",
     "sensive18": "^1.11.2",
     "systeminformation": "^5.33.34",
     "tools-llm": "^2.0.0",

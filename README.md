@@ -223,6 +223,31 @@ banco/cópia, editar `package.json` e criar/rodar script dela.
 - Não existe parâmetro que aprove por ela: a decisão é sempre sua, na
   tela.
 
+### Boby no WhatsApp
+
+Em **Ajustes > WhatsApp da Boby**, conecta por QR Code (aparelho
+conectado) e a Boby passa a conversar pelo zap. Qualquer número pode
+conversar: manda **"ping"** e prova quem é do jeito que **você
+escolheu** nos Ajustes — PIN, foto do rosto cadastrado no bloqueio
+facial, os dois, ou código de pareamento. Número autorizado é
+revogável a qualquer hora; "projetos" lista e "usar <nome>" troca o
+projeto da conversa. As ferramentas enviam o **pedido de permissão
+pelo zap** (mesmo portão do app, selo Produção/Desenvolvimento):
+responde sim/não, com PIN ou foto do rosto quando a ação exige.
+Avisos do modo autônomo também chegam pros números autorizados.
+
+Memória: por padrão fica **ligado o tempo todo** depois de conectado.
+Botão **Pausar** libera a RAM mantendo as credenciais (religar não
+pede QR novo) — só desliga se você mandar. Ciclo de **economia
+opcional, desligado por padrão**: conecta por X minutos a cada Y só
+pra ver mensagem nova; fora da janela, a resposta atrasa. A
+biblioteca (Baileys) é de **versão fixada** atrás de um adaptador
+isolado: você não atualiza toda hora — só muda numa atualização do
+Home Lab, se quebrar ou por segurança, e o botão nos Ajustes só
+avisa, nunca obriga. Não é integração oficial: o número conectado
+pode ser bloqueado pelo WhatsApp. Falha do WhatsApp nunca derruba o
+Home Lab nem os servidores.
+
 ### O que a Boby não faz (por construção)
 
 - **Não altera arquivo do projeto** — com uma única exceção: o
