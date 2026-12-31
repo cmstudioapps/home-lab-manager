@@ -161,11 +161,19 @@ export function renderSqliteView(options = {}) {
           const item = document.createElement('button')
           item.type = 'button'
           item.className = 'sqlite-table-item' + (t.name === activeTable ? ' is-active' : '')
-          item.innerHTML = `
-            <span class="sqlite-table-item__icon">${icon(t.type === 'view' ? 'file' : 'database')}</span>
-            <span class="sqlite-table-item__name">${t.name}</span>
-            <span class="sqlite-table-item__meta">${t.type === 'view' ? 'view' : (t.rowCount ?? '—')}</span>
-          `
+          // Nome de tabela vem do arquivo .db aberto — texto, nunca
+          // HTML (banco de terceiro com tabela "<img onerror=...>"
+          // não pode virar markup na janela que tem a ponte IPC).
+          const itemIcon = document.createElement('span')
+          itemIcon.className = 'sqlite-table-item__icon'
+          itemIcon.innerHTML = icon(t.type === 'view' ? 'file' : 'database')
+          const itemName = document.createElement('span')
+          itemName.className = 'sqlite-table-item__name'
+          itemName.textContent = t.name
+          const itemMeta = document.createElement('span')
+          itemMeta.className = 'sqlite-table-item__meta'
+          itemMeta.textContent = t.type === 'view' ? 'view' : String(t.rowCount ?? '—')
+          item.append(itemIcon, itemName, itemMeta)
           item.addEventListener('click', () => selectTable(t.name))
           tableList.appendChild(item)
         }
@@ -259,10 +267,14 @@ export function renderSqliteView(options = {}) {
     const isView = activeTables.find((t) => t.name === activeTable)?.type === 'view'
     const dataHeading = document.createElement('div')
     dataHeading.className = 'sqlite-data-heading'
-    dataHeading.innerHTML = `
-      <span class="sqlite-data-heading__name">${activeTable}</span>
-      <span class="sqlite-data-heading__hint">${isView ? 'view (somente leitura)' : 'tabela — clique numa linha para editar'}</span>
-    `
+    // Nome da tabela via textContent — mesmo motivo da lateral.
+    const headingName = document.createElement('span')
+    headingName.className = 'sqlite-data-heading__name'
+    headingName.textContent = activeTable
+    const headingHint = document.createElement('span')
+    headingHint.className = 'sqlite-data-heading__hint'
+    headingHint.textContent = isView ? 'view (somente leitura)' : 'tabela — clique numa linha para editar'
+    dataHeading.append(headingName, headingHint)
     container.appendChild(dataHeading)
 
     const toolbar = document.createElement('div')

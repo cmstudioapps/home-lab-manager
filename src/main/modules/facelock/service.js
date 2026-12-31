@@ -68,12 +68,21 @@ function lockArmed() {
   return isEnabled() && hasPin() && listPeople().length > 0
 }
 
-export function getStatus() {
+/**
+ * Estado do bloqueio pro gate central do router IPC, chamado a cada
+ * invoke: depois da primeira decisão é só leitura de variável, sem
+ * tocar no banco (terminal escreve por tecla — não pode custar query).
+ */
+export function isLocked() {
   if (locked === null) locked = lockArmed()
+  return locked
+}
+
+export function getStatus() {
   return {
     enabled: isEnabled(),
     armed: lockArmed(),
-    locked,
+    locked: isLocked(),
     hasPin: hasPin(),
     idleMinutes: idleMinutes(),
     people: listPeople()

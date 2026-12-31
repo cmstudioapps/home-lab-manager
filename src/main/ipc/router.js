@@ -6,9 +6,15 @@
 //   - always resolves with a uniform envelope: { ok: true, data } or
 //     { ok: false, error } — renderer code never has to deal with thrown
 //     exceptions crossing the IPC boundary.
+//   - enforces the face-lock gate centrally: while locked, only
+//     facelock:getStatus/verify/unlockWithPin run (see lock-gate.js);
+//     every other channel resolves { ok: false, error } without ever
+//     reaching its handler.
 
 import { ipcMain } from 'electron'
 import { assertChannelName } from '../core/validate.js'
+import { assertChannelAllowed } from './lock-gate.js'
+import { isLocked } from '../modules/facelock/service.js'
 
 const registeredChannels = new Set()
 
@@ -34,6 +40,7 @@ export function registerHandlers(handlers) {
 
     ipcMain.handle(channel, async (event, ...args) => {
       try {
+        assertChannelAllowed(channel, isLocked())
         const data = await handler(event, ...args)
         return { ok: true, data }
       } catch (err) {

@@ -202,12 +202,21 @@ export function renderMonitorView() {
       const tr = document.createElement('tr')
       const cpuText = p.cpu != null ? `${p.cpu.toFixed(1)}%` : '--'
       const memText = p.memPercent != null ? `${p.memPercent.toFixed(1)}%` : '--'
-      tr.innerHTML = `
-        <td class="process-table__name">${p.pid ?? '--'}</td>
-        <td>${p.name ?? '--'}</td>
-        <td class="process-table__num">${cpuText}</td>
-        <td class="process-table__num">${memText}</td>
-      `
+      // Nome de processo vem do sistema operacional — texto, nunca
+      // HTML (um processo chamado "<img onerror=...>" não pode virar
+      // markup dentro da janela que tem a ponte IPC).
+      const cells = [
+        { className: 'process-table__name', text: p.pid ?? '--' },
+        { text: p.name ?? '--' },
+        { className: 'process-table__num', text: cpuText },
+        { className: 'process-table__num', text: memText }
+      ]
+      for (const cell of cells) {
+        const td = document.createElement('td')
+        if (cell.className) td.className = cell.className
+        td.textContent = String(cell.text)
+        tr.appendChild(td)
+      }
       tbody.appendChild(tr)
     }
   }

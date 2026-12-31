@@ -118,6 +118,11 @@ export function createAutomationsSection() {
   let automations = []
   let targets = { commands: [], actions: [] }
   let loginItemEnabled = null
+  // O form de criar só entra depois que os alvos carregam: renderizado
+  // na montagem, o select "O que fazer" nascia vazio (targets ainda
+  // era []) e nunca era refeito. Depois da primeira renderização,
+  // refresh() não mexe no form — não apaga o que a pessoa digitou.
+  let formRendered = false
 
   async function refreshLoginItemNotice() {
     try {
@@ -198,6 +203,10 @@ export function createAutomationsSection() {
     wireEvents()
     renderNotice()
     renderList()
+    if (!formRendered) {
+      formRendered = true
+      formHost.replaceChildren(renderForm({ mode: 'create', initial: {} }))
+    }
   }
 
   function renderList() {
@@ -489,8 +498,8 @@ export function createAutomationsSection() {
     wrap.appendChild(form); return wrap
   }
 
-  formHost.appendChild(renderForm({ mode: 'create', initial: {} }))
-
+  // Form de criar entra no primeiro refresh(), já com os alvos —
+  // ver formRendered acima.
   refreshLoginItemNotice()
   refresh()
 

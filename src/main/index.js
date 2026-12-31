@@ -1,6 +1,7 @@
-import { app, BrowserWindow, nativeTheme, ipcMain, Menu, dialog, session } from 'electron'
+import { app, BrowserWindow, nativeTheme, ipcMain, Menu, dialog, session, shell } from 'electron'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isHttpUrl, isAllowedAppNavigation, isMediaPermissionAllowed } from './core/window-guards.js'
 import { registerHandlers } from './ipc/router.js'
 import { buildHandlers, applyThemeToNativeTheme } from './ipc/handlers.js'
 import { getThemePreference } from './core/config.js'
@@ -69,6 +70,27 @@ async function createMainWindow() {
     mainWindow?.show()
   })
   mainWindow.setMenuBarVisibility(false)
+
+  // Janela nova nunca abre dentro do app: link http/https (ex.: os do
+  // chat do Boby, target=_blank) vai pro navegador do sistema e
+  // qualquer outro esquema é simplesmente negado.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isHttpUrl(url)) shell.openExternal(url).catch(() => {})
+    return { action: 'deny' }
+  })
+
+  // A janela principal só navega no próprio app (index empacotado ou
+  // dev server). Arrastar um link/arquivo pra dentro ou um redirect
+  // não pode trocar o renderer — que tem a ponte IPC — por conteúdo
+  // de fora.
+  const rendererFileUrl = pathToFileURL(path.join(__dirname, '../renderer/index.html')).href
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const allowed = isAllowedAppNavigation(url, {
+      appFileUrl: rendererFileUrl,
+      devServerUrl: isDev ? RENDERER_DEV_SERVER_URL : null
+    })
+    if (!allowed) event.preventDefault()
+  })
 
   // Closing the window stops every managed server (before-quit ->
   // stopAll). A non-technical user must not do that by accident:
@@ -289,11 +311,26 @@ async function bootstrap() {
   registerHandlers(buildEditorsHandlers())
   registerHandlers(buildAgentHandlers())
   registerHandlers(buildFaceLockHandlers())
-  // Câmera só pro bloqueio facial (cadastro e destrave), só nesta
-  // janela. Qualquer outra permissão continua negada.
-  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'media')
+  // Câmera só pro bloqueio facial (cadastro e destrave): permissão
+  // 'media', só da janela do app e só vídeo — nunca áudio, nunca
+  // outra janela/conteúdo. Qualquer outra permissão continua negada.
+  const isAppWindow = (webContents) => Boolean(mainWindow) && webContents === mainWindow.webContents
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    callback(
+      isMediaPermissionAllowed({
+        permission,
+        isAppWindow: isAppWindow(webContents),
+        mediaTypes: details?.mediaTypes
+      })
+    )
   })
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) =>
+    isMediaPermissionAllowed({
+      permission,
+      isAppWindow: isAppWindow(webContents),
+      mediaType: details?.mediaType
+    })
+  )
   restoreAutonomousWatchers()
   startUrlMonitors()
   wireNativeThemeBroadcast()

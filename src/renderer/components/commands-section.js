@@ -761,12 +761,29 @@ export function createCommandsSection({ project }) {
     manualDisclosure.element.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   })
 
-  let manualFormEl = renderManualForm({ mode: 'create', initial: {} })
-  manualDisclosure.body.appendChild(manualFormEl)
+  // Um form manual por vez, sempre no mesmo lugar: salvar atualiza a
+  // lista e volta pro form de criar; cancelar (edição) só volta pro
+  // form de criar. Antes o onSaved/onCancel nunca eram passados —
+  // salvar não atualizava a lista, cancelar era botão morto e cada
+  // clique em editar empilhava outro form embaixo do anterior.
+  function showManualForm({ mode, initial }) {
+    const formEl = renderManualForm({
+      mode,
+      initial,
+      onSaved: async () => {
+        await registry.refresh()
+        showManualForm({ mode: 'create', initial: {} })
+      },
+      onCancel: () => showManualForm({ mode: 'create', initial: {} })
+    })
+    manualDisclosure.body.replaceChildren(formEl)
+    return formEl
+  }
+
+  showManualForm({ mode: 'create', initial: {} })
 
   function openEditForm(cmd) {
-    const editForm = renderManualForm({ mode: 'edit', initial: cmd })
-    manualDisclosure.body.appendChild(editForm)
+    const editForm = showManualForm({ mode: 'edit', initial: cmd })
     manualDisclosure.setOpen(true)
     editForm.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }

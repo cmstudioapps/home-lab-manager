@@ -544,10 +544,13 @@ export function createActionsSection({ projectId, scopeLabel, emptyHint, formTit
       if (!commandLine) { error.textContent = "Informe o comando, ex.: npm run build"; error.hidden = false; commandInput.focus(); return }
       if (!cwd) { error.textContent = "Informe onde executar: a pasta em que o comando roda."; error.hidden = false; cwdInput.focus(); return }
       error.hidden = true; submit.disabled = true
-      const payload = { commandLine, cwd, name: nameInput.value.trim(), icon: editing ? editing.icon : "play", description: editing ? editing.description : null, env: editing ? editing.env : {}, confirm: editing ? editing.confirm : false, showOutput: editing ? editing.showOutput : true }
+      // actions:create recebe UM objeto (preload/main); o escopo vai
+      // dentro dele como projectId (null = ação global). Passar
+      // (projectId, payload) fazia o main receber o número como input.
+      const payload = { projectId, commandLine, cwd, name: nameInput.value.trim(), icon: editing ? editing.icon : "play", description: editing ? editing.description : null, env: editing ? editing.env : {}, confirm: editing ? editing.confirm : false, showOutput: editing ? editing.showOutput : true }
       try {
         if (editing) await window.api.actions.update(editing.id, payload)
-        else await window.api.actions.create(projectId, payload)
+        else await window.api.actions.create(payload)
         showToast(editing ? "Botao atualizado." : "Botao criado.", "success")
         await refresh(); formHost.replaceChildren(renderForm({ mode: "create", initial: null }))
       } catch (err) { error.textContent = err && err.message ? err.message : "Nao foi possivel salvar o botao."; error.hidden = false }

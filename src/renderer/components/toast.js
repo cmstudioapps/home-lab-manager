@@ -15,9 +15,18 @@ function ensureHost() {
 }
 
 /**
- * @param {{ title: string, text?: string, variant?: 'info'|'warn', durationMs?: number }} options
+ * Aceita o objeto completo ou a forma curta que vários chamadores já
+ * usam: showToast('Botão criado.', 'success'). Sem isso a string era
+ * desestruturada como objeto e o toast saía com título vazio.
+ * 'success' não tem estilo próprio — cai no visual 'info'.
+ *
+ * @param {{ title: string, text?: string, variant?: 'info'|'warn'|'success', durationMs?: number } | string} options
+ * @param {'info'|'warn'|'success'} [variantArg] variante da forma curta
  */
-export function showToast({ title, text, variant = 'info', durationMs = 6000 }) {
+export function showToast(options, variantArg) {
+  const normalized = typeof options === 'string' ? { title: options, variant: variantArg } : (options ?? {})
+  const { title, text, durationMs = 6000 } = normalized
+  const variant = normalized.variant === 'warn' ? 'warn' : 'info'
   const host = ensureHost()
 
   const el = document.createElement('div')

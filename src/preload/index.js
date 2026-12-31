@@ -334,11 +334,14 @@ const api = {
     openSnapshot: (projectId, editorId) => invoke('editors:openSnapshot', projectId, editorId)
   },
   monitors: {
-    list: () => ipcRenderer.invoke("monitors:list"),
-    create: (input) => ipcRenderer.invoke("monitors:create", input),
-    setEnabled: (id, enabled) => ipcRenderer.invoke("monitors:setEnabled", { id, enabled }),
-    delete: (id) => ipcRenderer.invoke("monitors:delete", { id }),
-    checkNow: (id) => ipcRenderer.invoke("monitors:checkNow", { id })
+    // Mesmo invoke() de todo o resto: desembrulha o { ok, data } do
+    // router e lança Error de verdade quando o main recusa — o
+    // renderer espera { monitors, events }, não o envelope.
+    list: () => invoke('monitors:list'),
+    create: (input) => invoke('monitors:create', input),
+    setEnabled: (id, enabled) => invoke('monitors:setEnabled', { id, enabled }),
+    delete: (id) => invoke('monitors:delete', { id }),
+    checkNow: (id) => invoke('monitors:checkNow', { id })
   },
   window: {
     // The window is frame:false — these back the custom in-renderer
