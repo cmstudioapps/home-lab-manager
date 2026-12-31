@@ -1,106 +1,163 @@
-// Ajustes > Bloqueio facial: ativar/desativar, PIN de reserva,
-// inatividade, cadastrar quantas pessoas quiser (nome + câmera),
-// listar/remover. Foto nunca salva — só template criptografado.
+// Ajustes > Bloqueio por rosto: fluxo guiado em 3 passos pra quem
+// não é técnico — 1) criar um PIN, 2) cadastrar um rosto, 3) ativar.
+// A lógica de verdade (PIN obrigatório, código protegido,
+// foto nunca salva) continua no main; aqui só a ordem fica óbvia:
+// cada passo mostra se já foi feito, qual é o próximo e o que falta.
 
 import { createFaceCamera } from './face-camera.js'
 import { confirmAction } from './confirm-dialog.js'
 import { showToast } from './toast.js'
+import { faceLockFlow, validatePin } from './face-lock-flow.js'
 
 export function createFaceLockSettings({ onStatusChanged } = {}) {
   const card = document.createElement('div')
-  card.className = 'card'
+  card.className = 'card face-setup'
   card.innerHTML = `
-    <div class="settings-row">
-      <div>
-        <div class="settings-row__label">Bloqueio facial</div>
-        <div class="settings-row__hint" data-role="hint">Trava o app e destrava reconhecendo qualquer pessoa cadastrada. A foto é analisada na hora e nunca salva — só o template numérico criptografado fica neste computador.</div>
-      </div>
-      <label class="switch"><input type="checkbox" data-role="enabled" aria-label="Bloqueio facial" /><span class="switch__slider"></span></label>
+    <div class="face-setup__head">
+      <div class="settings-row__label">Bloqueio por rosto</div>
+      <p class="face-setup__status" data-role="status" aria-live="polite">Carregando…</p>
+      <p class="settings-row__hint">Trava o app e destrava reconhecendo quem foi cadastrado. A foto é analisada na hora e nunca salva — fica só um código numérico protegido neste computador.</p>
     </div>
-    <div class="settings-row">
-      <div>
-        <div class="settings-row__label">PIN de reserva</div>
-        <div class="settings-row__hint" data-role="pin-hint">Obrigatório pra ativar: garante que você nunca fica travado fora.</div>
+
+    <section class="face-step" data-step="1">
+      <div class="face-step__badge" data-role="badge-1">1</div>
+      <div class="face-step__body">
+        <div class="face-step__title">Crie um PIN</div>
+        <p class="settings-row__hint" data-role="pin-state">Um código de números pra destravar o app se a câmera falhar. Sem ele você poderia ficar travado fora — por isso ele vem primeiro.</p>
+        <div data-role="pin-form">
+          <label class="face-field">PIN (4 a 8 números)
+            <input type="password" inputmode="numeric" autocomplete="new-password" placeholder="Ex.: 1234" data-role="pin-input" />
+          </label>
+          <label class="face-field">Repita o PIN
+            <input type="password" inputmode="numeric" autocomplete="new-password" placeholder="O mesmo código de novo" data-role="pin-confirm" />
+          </label>
+          <p class="face-step__msg" data-role="pin-msg" aria-live="polite"></p>
+          <button type="button" class="btn btn--primary" data-role="pin-save" disabled>Salvar PIN</button>
+        </div>
+        <button type="button" class="btn btn--secondary" data-role="pin-change" hidden>Trocar o PIN</button>
       </div>
-      <div style="display:flex;gap:var(--space-2)">
-        <input type="password" inputmode="numeric" autocomplete="off" placeholder="4 a 8 números" data-role="pin-input" style="min-width:160px" />
-        <button type="button" class="btn btn--primary" data-role="pin-save">Salvar PIN</button>
-      </div>
-    </div>
-    <div class="settings-row">
-      <div>
-        <div class="settings-row__label">Travar por inatividade</div>
-        <div class="settings-row__hint">Sem mexer no app por esse tempo, ele bloqueia sozinho.</div>
-      </div>
-      <select data-role="idle" aria-label="Travar por inatividade">
-        <option value="0">Nunca</option>
-        <option value="1">1 minuto</option>
-        <option value="5">5 minutos</option>
-        <option value="10">10 minutos</option>
-        <option value="30">30 minutos</option>
-      </select>
-    </div>
-    <div class="settings-row">
-      <div>
-        <div class="settings-row__label">Pessoas cadastradas</div>
-        <div class="settings-row__hint" data-role="people-hint">Ninguém ainda.</div>
-      </div>
-      <button type="button" class="btn btn--primary" data-role="add-person">Cadastrar pessoa</button>
-    </div>
-    <div data-role="people-list"></div>
-    <div class="face-enroll" data-role="enroll" hidden>
-      <div data-role="enroll-camera"></div>
-      <div class="face-enroll__side">
-        <input type="text" placeholder="Nome da pessoa" data-role="enroll-name" autocomplete="off" />
-        <p class="face-lock__msg" data-role="enroll-msg" aria-live="polite">Posicione o rosto dentro do oval e capture.</p>
-        <div style="display:flex;gap:var(--space-2)">
-          <button type="button" class="btn btn--primary" data-role="enroll-capture">Capturar e cadastrar</button>
-          <button type="button" class="btn btn--secondary" data-role="enroll-cancel">Cancelar</button>
+    </section>
+
+    <section class="face-step" data-step="2">
+      <div class="face-step__badge" data-role="badge-2">2</div>
+      <div class="face-step__body">
+        <div class="face-step__title">Cadastre um rosto</div>
+        <p class="settings-row__hint" data-role="people-hint">Quem for cadastrado consegue destravar só olhando pra câmera. Pode cadastrar quantas pessoas quiser.</p>
+        <div data-role="people-list"></div>
+        <button type="button" class="btn btn--primary" data-role="add-person">Cadastrar um rosto</button>
+        <div class="face-enroll" data-role="enroll" hidden>
+          <div class="face-enroll__side">
+            <label class="face-field">Nome da pessoa
+              <input type="text" placeholder="Ex.: Caio" data-role="enroll-name" autocomplete="off" />
+            </label>
+            <p class="settings-row__hint">Depois olhe pra câmera, encaixe o rosto dentro do oval e toque em capturar. A borda fica verde quando está no lugar certo.</p>
+            <p class="face-step__msg" data-role="enroll-msg" aria-live="polite"></p>
+            <div style="display:flex;gap:var(--space-2)">
+              <button type="button" class="btn btn--primary" data-role="enroll-capture" disabled>Capturar e cadastrar</button>
+              <button type="button" class="btn btn--secondary" data-role="enroll-cancel">Cancelar</button>
+            </div>
+          </div>
+          <div data-role="enroll-camera"></div>
         </div>
       </div>
-    </div>
-    <div class="settings-row">
-      <div>
-        <div class="settings-row__label">Bloquear agora</div>
-        <div class="settings-row__hint">Trava o app na hora, pra testar o destrave.</div>
+    </section>
+
+    <section class="face-step" data-step="3">
+      <div class="face-step__badge" data-role="badge-3">3</div>
+      <div class="face-step__body">
+        <div class="face-step__title">Ative o bloqueio</div>
+        <p class="settings-row__hint" data-role="activate-hint"></p>
+        <button type="button" class="btn btn--primary face-setup__activate" data-role="activate">Ativar bloqueio</button>
+        <div data-role="active-options" hidden>
+          <div class="settings-row">
+            <div>
+              <div class="settings-row__label">Travar sozinho</div>
+              <div class="settings-row__hint">Sem mexer no app por esse tempo, ele bloqueia sozinho.</div>
+            </div>
+            <select data-role="idle" aria-label="Travar sozinho depois de">
+              <option value="0">Nunca</option>
+              <option value="1">1 minuto</option>
+              <option value="5">5 minutos</option>
+              <option value="10">10 minutos</option>
+              <option value="30">30 minutos</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <div>
+              <div class="settings-row__label">Testar agora</div>
+              <div class="settings-row__hint">Trava o app na hora pra você ver o destrave funcionando.</div>
+            </div>
+            <button type="button" class="btn btn--secondary" data-role="lock-now">Bloquear agora</button>
+          </div>
+        </div>
       </div>
-      <button type="button" class="btn btn--secondary" data-role="lock-now">Bloquear</button>
-    </div>
+    </section>
   `
 
-  const enabledInput = card.querySelector('[data-role="enabled"]')
-  const pinHint = card.querySelector('[data-role="pin-hint"]')
-  const pinInput = card.querySelector('[data-role="pin-input"]')
-  const pinSave = card.querySelector('[data-role="pin-save"]')
-  const idleSelect = card.querySelector('[data-role="idle"]')
-  const peopleHint = card.querySelector('[data-role="people-hint"]')
-  const peopleList = card.querySelector('[data-role="people-list"]')
-  const addPerson = card.querySelector('[data-role="add-person"]')
-  const enrollBox = card.querySelector('[data-role="enroll"]')
-  const enrollName = card.querySelector('[data-role="enroll-name"]')
-  const enrollMsg = card.querySelector('[data-role="enroll-msg"]')
-  const enrollCapture = card.querySelector('[data-role="enroll-capture"]')
-  const enrollCancel = card.querySelector('[data-role="enroll-cancel"]')
-  const lockNowBtn = card.querySelector('[data-role="lock-now"]')
+  const $ = (role) => card.querySelector(`[data-role="${role}"]`)
+  const statusEl = $('status')
+  const pinState = $('pin-state')
+  const pinForm = $('pin-form')
+  const pinInput = $('pin-input')
+  const pinConfirm = $('pin-confirm')
+  const pinMsg = $('pin-msg')
+  const pinSave = $('pin-save')
+  const pinChange = $('pin-change')
+  const peopleHint = $('people-hint')
+  const peopleList = $('people-list')
+  const addPerson = $('add-person')
+  const enrollBox = $('enroll')
+  const enrollName = $('enroll-name')
+  const enrollMsg = $('enroll-msg')
+  const enrollCapture = $('enroll-capture')
+  const enrollCancel = $('enroll-cancel')
+  const activateHint = $('activate-hint')
+  const activateBtn = $('activate')
+  const activeOptions = $('active-options')
+  const idleSelect = $('idle')
+  const lockNowBtn = $('lock-now')
 
   let camera = null
+  let changingPin = false
+  let lastStatus = null
+
+  function paintStep(step, state) {
+    const section = card.querySelector(`[data-step="${step}"]`)
+    const badge = $(`badge-${step}`)
+    section.dataset.state = state // done | current | todo
+    badge.textContent = state === 'done' ? '✓' : String(step)
+  }
 
   function render(status) {
-    enabledInput.checked = status.enabled
-    idleSelect.value = String(status.idleMinutes)
-    pinHint.textContent = status.hasPin
-      ? 'PIN definido. Salvar outro troca o atual.'
-      : 'Obrigatório pra ativar: garante que você nunca fica travado fora.'
+    lastStatus = status
+    const flow = faceLockFlow(status)
+    statusEl.textContent = flow.headline
+    statusEl.dataset.active = flow.active ? 'true' : 'false'
+
+    paintStep(1, flow.pinDone ? 'done' : flow.currentStep === 1 ? 'current' : 'todo')
+    paintStep(2, flow.faceDone ? 'done' : flow.currentStep === 2 ? 'current' : 'todo')
+    paintStep(3, flow.active ? 'done' : flow.currentStep === 3 ? 'current' : 'todo')
+
+    // Passo 1: PIN feito vira frase + botão de trocar; formulário só
+    // aparece quando falta PIN ou a pessoa pediu pra trocar.
+    const showPinForm = !flow.pinDone || changingPin
+    pinForm.hidden = !showPinForm
+    pinChange.hidden = !flow.pinDone || changingPin
+    pinState.textContent = flow.pinDone && !changingPin
+      ? '✓ PIN criado. Se a câmera falhar, é ele que destrava o app.'
+      : 'Um código de números pra destravar o app se a câmera falhar. Sem ele você poderia ficar travado fora — por isso ele vem primeiro.'
+    if (showPinForm) updatePinMsg()
+
+    // Passo 2
     peopleHint.textContent = status.people.length
-      ? `${status.people.length} pessoa(s) pode(m) destravar.`
-      : 'Ninguém ainda. Cadastre pelo menos uma pessoa pra ativar.'
-    lockNowBtn.disabled = !status.armed
+      ? `${status.people.length} ${status.people.length === 1 ? 'pessoa consegue' : 'pessoas conseguem'} destravar pelo rosto.`
+      : 'Quem for cadastrado consegue destravar só olhando pra câmera. Pode cadastrar quantas pessoas quiser.'
+    addPerson.textContent = status.people.length ? 'Cadastrar outra pessoa' : 'Cadastrar um rosto'
     peopleList.replaceChildren(...status.people.map((person) => {
       const row = document.createElement('div')
-      row.className = 'settings-row'
-      const label = document.createElement('div')
-      label.className = 'settings-row__label'
-      label.textContent = person.name
+      row.className = 'face-person'
+      const label = document.createElement('span')
+      label.textContent = `✓ ${person.name}`
       const remove = document.createElement('button')
       remove.type = 'button'
       remove.className = 'btn btn--secondary'
@@ -115,64 +172,97 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
         if (!ok) return
         render(await window.api.facelock.removePerson(person.id))
         onStatusChanged?.()
+        showToast({ title: 'Pessoa removida', text: `${person.name} não destrava mais pelo rosto.`, variant: 'info' })
       })
       row.append(label, remove)
       return row
     }))
+
+    // Passo 3: botão grande diz o que faz; se ainda não dá, diz o porquê.
+    idleSelect.value = String(status.idleMinutes)
+    activeOptions.hidden = !flow.active
+    if (flow.active) {
+      activateBtn.textContent = 'Desativar bloqueio'
+      activateBtn.className = 'btn btn--secondary face-setup__activate'
+      activateBtn.disabled = false
+      activateHint.textContent = 'Está funcionando: o app abre bloqueado e destrava pelo rosto ou pelo PIN.'
+    } else {
+      activateBtn.textContent = 'Ativar bloqueio'
+      activateBtn.className = 'btn btn--primary face-setup__activate'
+      activateBtn.disabled = !flow.ready
+      activateHint.textContent = flow.ready
+        ? 'PIN e rosto prontos. Ao ativar, o app passa a abrir bloqueado.'
+        : !flow.pinDone
+          ? 'Ainda não dá pra ativar: falta criar o PIN no passo 1.'
+          : 'Ainda não dá pra ativar: falta cadastrar um rosto no passo 2.'
+    }
   }
 
   async function refresh() {
     render(await window.api.facelock.getStatus())
   }
-  refresh().catch(() => { peopleHint.textContent = 'Bloqueio facial indisponível.' })
+  refresh().catch(() => { statusEl.textContent = 'Bloqueio por rosto indisponível neste computador.' })
 
-  enabledInput.addEventListener('change', async () => {
+  // --- Passo 1: PIN ---------------------------------------------------
+  function updatePinMsg() {
+    const { ok, msg } = validatePin(pinInput.value, pinConfirm.value)
+    pinMsg.textContent = msg
+    pinMsg.dataset.ok = ok ? 'true' : 'false'
+    pinSave.disabled = !ok
+  }
+  pinInput.addEventListener('input', updatePinMsg)
+  pinConfirm.addEventListener('input', updatePinMsg)
+  for (const input of [pinInput, pinConfirm]) {
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !pinSave.disabled) pinSave.click()
+    })
+  }
+  pinChange.addEventListener('click', () => {
+    changingPin = true
+    if (lastStatus) render(lastStatus)
+    pinInput.focus()
+  })
+  pinSave.addEventListener('click', async () => {
+    pinSave.disabled = true
+    pinSave.textContent = 'Salvando…'
     try {
-      render(await window.api.facelock.setEnabled(enabledInput.checked))
+      const status = await window.api.facelock.setPin(pinInput.value)
+      pinInput.value = ''
+      pinConfirm.value = ''
+      changingPin = false
+      render(status)
       onStatusChanged?.()
       showToast({
-        title: enabledInput.checked ? 'Bloqueio facial ativado' : 'Bloqueio facial desativado',
-        text: enabledInput.checked ? 'O app vai abrir bloqueado e travar por inatividade.' : 'O app não vai mais travar sozinho.',
+        title: '✓ PIN salvo',
+        text: status.people.length ? 'Agora é só ativar no passo 3.' : 'Passo 1 pronto. Agora cadastre um rosto no passo 2.',
         variant: 'info'
       })
+      if (!status.people.length) addPerson.focus()
     } catch (err) {
-      enabledInput.checked = !enabledInput.checked
-      showToast({ title: 'Não consegui ativar', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+      pinMsg.textContent = err?.message || 'Não consegui salvar o PIN. Tenta de novo.'
+      pinMsg.dataset.ok = 'false'
+    } finally {
+      pinSave.textContent = 'Salvar PIN'
+      updatePinMsg()
     }
   })
 
-  pinSave.addEventListener('click', async () => {
-    try {
-      render(await window.api.facelock.setPin(pinInput.value))
-      pinInput.value = ''
-      onStatusChanged?.()
-      showToast({ title: 'PIN salvo', text: 'É ele que destrava se a câmera falhar.', variant: 'info' })
-    } catch (err) {
-      showToast({ title: 'Não consegui salvar o PIN', text: err?.message || 'Tenta de novo.', variant: 'warn' })
-    }
-  })
-
-  idleSelect.addEventListener('change', async () => {
-    try {
-      render(await window.api.facelock.setIdleMinutes(Number(idleSelect.value)))
-      onStatusChanged?.()
-    } catch (err) {
-      showToast({ title: 'Não consegui salvar', text: err?.message || 'Tenta de novo.', variant: 'warn' })
-      refresh()
-    }
-  })
-
+  // --- Passo 2: rosto ---------------------------------------------------
   function closeEnroll() {
     camera?.stop()
     camera = null
     enrollBox.hidden = true
+    addPerson.hidden = false
     card.querySelector('[data-role="enroll-camera"]').replaceChildren()
   }
 
   addPerson.addEventListener('click', async () => {
     if (!enrollBox.hidden) return
     enrollBox.hidden = false
-    enrollMsg.textContent = 'Posicione o rosto dentro do oval e capture.'
+    addPerson.hidden = true
+    enrollMsg.textContent = 'Escreva o nome, encaixe o rosto no oval e capture.'
+    enrollMsg.dataset.ok = 'false'
+    updateCaptureEnabled()
     camera = createFaceCamera()
     card.querySelector('[data-role="enroll-camera"]').appendChild(camera.element)
     enrollName.focus()
@@ -184,31 +274,88 @@ export function createFaceLockSettings({ onStatusChanged } = {}) {
   })
   enrollCancel.addEventListener('click', closeEnroll)
 
+  function updateCaptureEnabled() {
+    enrollCapture.disabled = !enrollName.value.trim()
+    if (!enrollName.value.trim()) {
+      enrollMsg.textContent = 'Primeiro escreva o nome da pessoa.'
+    }
+  }
+  enrollName.addEventListener('input', updateCaptureEnabled)
+  enrollName.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !enrollCapture.disabled) enrollCapture.click()
+  })
+
   enrollCapture.addEventListener('click', async () => {
     if (!camera) return
     enrollCapture.disabled = true
-    enrollMsg.textContent = 'Capturando… fica parado(a) dentro do oval.'
+    enrollCapture.textContent = 'Capturando…'
+    enrollMsg.textContent = 'Fica parado(a) dentro do oval…'
     try {
-      // 3 frames espaçados = template melhor que foto única.
+      // 3 frames espaçados = cadastro melhor que foto única.
       const frames = []
       for (let i = 0; i < 3; i++) {
         const frame = camera.capture()
         if (frame) frames.push(frame)
         await new Promise((resolve) => setTimeout(resolve, 600))
       }
-      const result = await window.api.facelock.enroll(enrollName.value, frames)
+      const name = enrollName.value.trim()
+      const result = await window.api.facelock.enroll(name, frames)
       camera.setFeedback(result.ok ? 'ok' : result.reason)
-      enrollMsg.textContent = result.msg || ''
+      enrollMsg.textContent = result.ok ? `✓ ${name} cadastrado(a)!` : (result.msg || 'Não deu. Tenta de novo.')
+      enrollMsg.dataset.ok = result.ok ? 'true' : 'false'
       if (result.ok) {
         render(result)
         onStatusChanged?.()
         enrollName.value = ''
+        showToast({
+          title: `✓ ${name} cadastrado(a)`,
+          text: result.hasPin && !result.armed ? 'Agora é só ativar no passo 3.' : 'Essa pessoa já consegue destravar pelo rosto.',
+          variant: 'info'
+        })
         setTimeout(closeEnroll, 900)
       }
     } catch (err) {
       enrollMsg.textContent = err?.message || 'Não consegui cadastrar. Tenta de novo.'
+      enrollMsg.dataset.ok = 'false'
     } finally {
-      enrollCapture.disabled = false
+      enrollCapture.textContent = 'Capturar e cadastrar'
+      updateCaptureEnabled()
+    }
+  })
+
+  // --- Passo 3: ativar ---------------------------------------------------
+  activateBtn.addEventListener('click', async () => {
+    const activating = !lastStatus?.armed
+    activateBtn.disabled = true
+    activateBtn.textContent = activating ? 'Ativando…' : 'Desativando…'
+    try {
+      render(await window.api.facelock.setEnabled(activating))
+      onStatusChanged?.()
+      showToast({
+        title: activating ? '✓ Bloqueio ativado' : 'Bloqueio desativado',
+        text: activating
+          ? 'O app vai abrir bloqueado. Teste com o botão "Bloquear agora".'
+          : 'O app não vai mais travar sozinho. PIN e rostos continuam salvos.',
+        variant: 'info'
+      })
+    } catch (err) {
+      if (lastStatus) render(lastStatus)
+      showToast({ title: 'Não consegui mudar', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+    }
+  })
+
+  idleSelect.addEventListener('change', async () => {
+    try {
+      render(await window.api.facelock.setIdleMinutes(Number(idleSelect.value)))
+      onStatusChanged?.()
+      showToast({
+        title: '✓ Salvo',
+        text: idleSelect.value === '0' ? 'O app não trava sozinho por inatividade.' : `O app trava sozinho depois de ${idleSelect.selectedOptions[0].textContent} sem uso.`,
+        variant: 'info'
+      })
+    } catch (err) {
+      showToast({ title: 'Não consegui salvar', text: err?.message || 'Tenta de novo.', variant: 'warn' })
+      refresh()
     }
   })
 
