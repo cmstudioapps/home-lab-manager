@@ -1,107 +1,307 @@
 # Home Lab Manager
 
-Aplicativo desktop (Electron + HTML/CSS/JS puro, ESM — sem framework de
-front-end) para gerenciar um home lab pessoal a partir de uma janela
-elegante e minimalista: projetos, processos, terminal integrado, logs,
-botões personalizados, automações, exploradores de SQLite/JSON,
-monitoramento do sistema e de URLs, e gestão inteligente de RAM por
-projeto.
+Aplicativo desktop para **rodar servidores na sua própria máquina** sem
+precisar viver no terminal. Você cadastra a pasta de um projeto, clica
+em iniciar, e o app cuida do resto: mostra se está no ar, guarda os
+logs, protege a versão que está rodando de alteração surpresa e avisa
+se algo cair.
 
-## Funcionalidades
+O objetivo é o mínimo que dê para rodar o servidor bem — não é uma
+plataforma gigante. **Não faz túnel, não dá domínio, não hospeda nada
+fora da máquina**: se o servidor precisa ser acessível de fora, quem
+resolve isso é o próprio projeto (por exemplo, o túnel dele). O Home
+Lab só roda o servidor.
 
-- **Galeria de projetos** — adicione arrastando e soltando, pelo seletor
-  de pasta ou manualmente. Detecção de stack no melhor esforço
-  (Node/Python/Go/Rust/PHP/Ruby/Docker). Os arquivos originais do
-  projeto nunca são modificados.
-- **Scripts do `package.json`** — detectados e selecionáveis como
-  comandos executáveis sem tocar no arquivo. Comandos manuais (qualquer
-  stack) também, no formato simples: só o comando e onde executar.
-- **Gerenciamento de processos** — iniciar/parar/reiniciar, códigos de
-  saída, detecção de saída inesperada, processos simultâneos, cwd/env/
-  args configuráveis. Executável e argumentos sempre separados
-  (`spawn`, nunca uma string de shell). O estado do processo é mantido
-  separado das verificações de saúde HTTP.
-- **Terminal integrado** — PTY de verdade (node-pty + xterm.js),
-  várias sessões independentes, redimensionável, global ou restrito à
-  pasta de um projeto.
-- **Logs** — por comando, stdout/stderr separados, busca + filtro,
-  leitura incremental (limitada) do disco com rotação por tamanho.
-- **Botões personalizados** — botões configuráveis por projeto no
-  formato simples: só o comando e onde executar, com o texto do botão
-  opcional.
-- **Automações** — em linguagem simples: **Quando** (ao abrir o app, ao
-  ligar o computador, de tempos em tempos ou todo dia em um horário)
-  → **O que fazer** (executar um comando ou botão de um projeto, com a
-  opção de criar o comando na hora). Opção "abrir ao iniciar a sessão"
-  nos Ajustes.
-- **Explorador de SQLite** — abra qualquer `.db/.sqlite/.sqlite3`, navegue
-  por tabelas/views, linhas paginadas, busca, execute SQL,
-  edite/insira/exclua (parametrizado, identificadores validados contra
-  o schema real), estrutura/índices/FKs, exporte JSON/CSV, backup a
-  quente. Acessado pela árvore de arquivos de dados de cada projeto.
-- **Explorador de JSON** — árvore + editor, formatar/minificar,
-  validação com linha/coluna, busca de propriedades, salvar só em ação
-  explícita.
-- **Monitoramento** — métricas reais do sistema (systeminformation):
-  CPU, RAM, swap, temperatura, uso/IO de disco, rede, processos.
-  Gráficos bonitos em uPlot, retenção limitada em memória. Sem dados
-  simulados — sondas indisponíveis são mostradas como tal.
-- **Monitoramento de URL** — acompanhe qualquer URL http(s) em um
-  intervalo; alertas por notificação desktop + lista no app só quando
-  ela cai ou volta; roda enquanto o app estiver aberto.
-- **Monitoramento por projeto** — RSS/CPU reais da árvore de processos
-  via `/proc`, picos de todos os tempos e relatórios diários (pico de
-  RAM/CPU, uptime, reinícios, saídas inesperadas).
-- **Governança inteligente de RAM** — defina prioridade, um limite
-  suave de RAM e gerenciamento automático por projeto. Sob pressão de
-  memória (ou quando um projeto passa do limite), o governador para o
-  projeto gerenciado de menor prioridade — automaticamente ou pedindo
-  permissão (você escolhe). Ele **só para projetos rodando dentro do
-  app**; nunca toca em nenhum outro processo do sistema.
+Feito para pessoas não técnicas usarem sem medo, sem esconder de quem é
+técnico o que está acontecendo: banco de dados, arquivos JSON e
+terminal ficam sempre visíveis dentro de cada projeto.
+
+> Versão atual: **0.1.9** · Linux (Debian/Ubuntu, pacote `.deb`) ·
+> Electron + HTML/CSS/JS puro (ESM, sem framework de front-end)
+
+## Como funciona, em 1 minuto
+
+1. **Adicione um projeto** — arrastando a pasta, pelo seletor de pasta
+   ou cadastrando manualmente. O app detecta os scripts do
+   `package.json` como comandos prontos (ex.: `npm start`); comando
+   manual também dá, para qualquer stack.
+2. **Projeto novo já nasce em modo produção** (ver abaixo). Antes do
+   primeiro iniciar, abra a aba **Produção** e clique em **Aplicar
+   primeira versão**.
+3. **Inicie o servidor** na Visão geral. O cartão do projeto diz em
+   palavras se está no ar, parado ou com problema — e de onde está
+   rodando.
+4. Mexeu no código? Nada muda no que está no ar até você clicar em
+   **Aplicar alterações**. Deu ruim? Volte para uma versão anterior
+   no histórico.
+
+Fechar o app para os servidores que ele está rodando — antes de fechar,
+ele avisa e pede confirmação, nomeando o que está no ar.
+
+## Produção: a cópia isolada
+
+Este é o coração do app.
+
+- **Pasta original** (desenvolvimento, selo **azul**): onde o código é
+  editado.
+- **Cópia isolada** (produção, selo **vermelho**): cópia congelada do
+  projeto, guardada na pasta de dados do Home Lab, fora da pasta do
+  projeto. Com o **modo produção ligado**, os comandos rodam dela —
+  alterar a pasta original **não** muda o que está no ar. Só entra ao
+  aplicar. Com o modo desligado, roda direto da pasta original e
+  alteração vale na hora.
+
+### Réplica perfeita
+
+A cópia isolada é uma **réplica perfeita da original**; a única
+diferença é ser protegida de alteração surpresa. Tudo que o servidor
+enxerga na original existe igual na cópia:
+
+- código e arquivos do projeto, imagens, vídeos e assets;
+- **JSON de configuração** sempre vai: `package.json`,
+  `.cm-tunnel.json`, `tsconfig.json`, `firebase.json` e afins;
+- **`.env`** sempre vai;
+- **`node_modules` completo e intacto** — nada é tirado de dentro
+  dele, independente do conteúdo;
+- **pasta irmã referenciada no código** (ex.: páginas em `../siteweb`)
+  entra **sozinha**, sem clique, como irmã da cópia — o caminho
+  relativo resolve igual em produção. Pasta extra manual existe para
+  pasta que o código não referencia, e dá para excluir uma automática
+  (opt-out) na aba Produção.
+
+**Única exceção: dados.** JSON de dados e banco SQLite ficam fora da
+cópia por padrão — dado de produção não é réplica do dado de
+desenvolvimento. Só entram marcando *"Trazer arquivos JSON no deploy"*
+/ *"Trazer banco SQLite no deploy"* na aba Produção.
+
+### Aplicar, voltar no tempo e o banco de produção
+
+- **Aplicar alterações** tira uma cópia nova da pasta original e ela
+  vira a cópia vigente. Precisa **parar o servidor antes** — aplicar
+  com comando rodando é recusado. O botão só chama para ação quando há
+  o que aplicar; sem pendência, mostra **"✓ Tudo aplicado"**.
+  Pendência é detectada pelo conteúdo dos arquivos, não só pela data.
+- **Histórico**: cada aplicar guarda a versão anterior — até **5
+  versões**. *"Voltar pra esta versão"* restaura código, pastas extras
+  e banco daquele momento juntos; a versão atual também fica guardada,
+  então dá para voltar para frente depois.
+- **Banco de produção preservado**: o arquivo escolhido no seletor da
+  aba Produção é só a **semente** — copiado na primeira aplicação.
+  Depois disso, quem vale é a cópia de produção, onde o servidor no ar
+  grava. **Aplicar código nunca recopia o banco de desenvolvimento por
+  cima**: presença, pedido, o que foi gravado em produção continua lá.
+  Substituir só pelo botão próprio, com confirmação explícita e backup
+  antes (últimos 5 backups guardados; se o backup falhar, nada é
+  substituído). Limpar o seletor também não apaga a cópia preservada.
+- **Baixar e abrir a cópia**: na aba Produção dá para **baixar a cópia
+  isolada inteira** (com as pastas extras como irmãs) e **abrir a cópia
+  no gerenciador de arquivos**. Arquivos de dados (SQLite e JSON) têm
+  botão de baixar na lista; banco em WAL leva `-wal`/`-shm` junto.
+
+### De onde está rodando, sempre claro
+
+Card da home, Visão geral e aba Produção dizem em palavras: *"Rodando
+da cópia isolada de 30/12, 09:49 — alterações na pasta só entram ao
+aplicar"* ou *"Rodando da pasta original — alterações valem na hora"*.
+Parado também diz de onde vai rodar ao iniciar.
+
+O **botão de abrir no editor** (Zed, VS Code ou VSCodium, detectados
+automaticamente; com mais de um, um seletor lembra a escolha) segue a
+mesma regra: rodando na cópia abre a cópia, rodando na original abre a
+original, parado pergunta qual pasta. A **aba Terminal** do projeto
+segue a mesma regra, com selo Produção/Desenvolvimento no topo dizendo
+onde os comandos vão mexer.
+
+## Dentro de cada projeto
+
+- **Visão geral** — servidor primeiro: um botão iniciar/parar por
+  comando, estado em palavras, logs ("Ver saída do servidor"), ações
+  rápidas recolhidas e "Gerenciar comandos" (scripts do `package.json`
+  ou manuais, ativar/desativar, editar, excluir). O botão principal
+  controla **só o comando principal** — nada de iniciar tudo junto sem
+  você pedir. **Parar na mão não religa**: o watchdog só religa comando
+  que **caiu** (até 3 tentativas, com espera crescente; desligável em
+  Ajustes).
+- **Produção** — modo produção, aplicar, histórico/rollback, pastas
+  extras, banco de produção, baixar/abrir a cópia (detalhes acima).
+- **Bancos de dados** — explorador SQLite dos `.db/.sqlite/.sqlite3`
+  do projeto, distinguindo pasta original de cópia isolada: tabelas,
+  linhas paginadas, busca, SQL, editar/inserir/excluir, estrutura,
+  exportar JSON/CSV, backup a quente.
+- **Arquivos JSON** — árvore + editor, formatar/minificar, validação
+  com linha/coluna, busca de propriedades, salvar só em ação explícita.
+- **Terminal** — PTY de verdade (node-pty + xterm.js), abrindo de onde
+  o servidor roda (regra acima). Também existe um terminal global,
+  fora de projeto.
+- **Monitor** — RAM/CPU reais do projeto e da máquina, com gráficos.
+- **Arquivos da Boby** — os scripts que a agente criou (ver abaixo),
+  com o código em destaque de sintaxe. Não é um visualizador do código
+  do projeto — o Home Lab não é um editor; é só para você ver o que a
+  Boby gerou.
+
+Fora do projeto: **Projetos** (lista com estado ao vivo — quem está no
+ar ou com erro aparece primeiro), **Terminal** global, **Monitor** da
+máquina (CPU, RAM, swap, disco, rede, temperatura quando a sonda
+existe — sem dado simulado) e **Ajustes**.
+
+Também tem: **ações rápidas** (botões por projeto), **automações**
+(quando → o que fazer, em linguagem simples), **monitoramento de URL**
+(alerta quando cai/volta, enquanto o app estiver aberto), **governança
+de RAM** por projeto (prioridade e limite suave; sob pressão, para o
+projeto gerenciado de menor prioridade — automaticamente ou pedindo
+permissão; nunca toca em processo fora do app), tema claro/escuro e
+abrir ao iniciar a sessão.
+
+## Boby, a agente do Home Lab
+
+Dentro de cada projeto, um painel de chat à direita (dividindo a tela,
+com fechar/reabrir, divisória arrastável e tela cheia) conversa com a
+**Boby**, uma agente de IA que opera **aquele projeto** — e só ele.
+
+- **Você fornece a chave** em Ajustes > Boby: **DeepSeek, OpenAI ou
+  Gemini** (chave e modelo por provedor; trocar não apaga os outros).
+  A chave fica guardada criptografada — chaveiro do sistema quando ele
+  é de verdade; sem chaveiro seguro, criptografia local AES-256-GCM
+  com arquivo-mestra de permissão 600 fora do banco. **Nunca texto puro
+  no banco, nunca aparece na tela, no log ou na conversa** — e a Boby
+  não tem acesso a ela.
+- **O que ela faz**: ver estado, modo isolado, RAM/CPU/rede, logs e
+  último erro; iniciar/parar/reiniciar o servidor; ativar/desativar o
+  modo produção; aplicar alterações e voltar versão; ler arquivos e
+  buscar texto (original e isolado); listar e consultar bancos (só
+  leitura, SELECT); baixar banco/cópia; resumir o projeto. Markdown no
+  chat, som discreto ao responder (desligável) e compactação automática
+  do histórico em conversas longas.
+- **Manual dela**: a Boby não sabe tudo de cabeça — ela consulta um
+  manual em Markdown (`manual/boby.md`, empacotado com o app) por
+  resumo de tópico e busca por palavra, lido do disco a cada consulta.
+  Como o app é open source, quem modificar o Home Lab descreve a
+  funcionalidade nova no manual e a Boby já sabe usar, sem mexer no
+  código dela.
+- **Modo autônomo**: interruptor no painel. Ela observa estado, erros,
+  pendências e CPU alta e avisa no chat quando algo muda — **só
+  observa, não executa nada** nesse modo. Sem mudança, não chama o
+  modelo (custo zero).
+
+### Permissão é do app, não da agente
+
+Quem dispara a solicitação de permissão é o **app**, não a Boby: ela
+chama a função, e a função pede a sua aprovação na tela antes de
+executar. Vale para toda ação sensível — iniciar/parar/reiniciar,
+ativar/desativar modo produção, comando, aplicar, rollback, baixar
+banco/cópia, editar `package.json` e criar/rodar script dela.
+
+- O cartão mostra **selo com cor e caminho**: **Produção (cópia
+  isolada)** em vermelho, **Desenvolvimento (pasta original)** em azul.
+  Aplicar mostra origem → destino. Ao permitir/negar, o cartão vira
+  registro fechado ("✓ Você permitiu" / "✕ Você negou"); sem resposta
+  em 120s, expira e nada roda.
+- Nas ações mais destrutivas, se você tem PIN definido, o cartão pede
+  o **PIN** num campo mascarado (o mesmo PIN do bloqueio facial).
+  PIN/senha nunca é salvo, logado nem volta para a Boby. O mecanismo
+  também suporta senha de root, mas nenhuma ação atual precisa dela —
+  não existe comando sudo livre.
+- Não existe parâmetro que aprove por ela: a decisão é sempre sua, na
+  tela.
+
+### O que a Boby não faz (por construção)
+
+- **Não altera arquivo do projeto** — com uma única exceção: o
+  `package.json` da pasta vigente, editado **por linha** (trocar,
+  inserir ou apagar, no máximo 20 linhas por vez, nunca o arquivo
+  inteiro), com diff linha a linha aprovado na tela, backup antes e
+  gravação atômica. Editar na cópia isolada muda produção na hora, mas
+  o próximo aplicar traz o da pasta original por cima — ela avisa isso.
+- **Não roda comando livre.** Comando dela é só diagnóstico de lista
+  fechada (`ls`, `df -h`, `free -h`, `ps`, `git status`, `node -v`…),
+  sem shell, sem interpretador, sem encadeamento — escrita via comando
+  é impossível, não só proibida.
+- **Não lê segredo** (`.env`, chaves, credenciais — nem via symlink com
+  nome inocente) e **não sai do projeto**: caminho é validado pelo
+  caminho real, symlink apontando para fora é recusado.
+- **Não escreve no banco**: consulta é só SELECT.
+
+### Scripts próprios da Boby
+
+Para diagnosticar algo que as ferramentas prontas não cobrem, a Boby
+pode **criar e rodar um script Node próprio** — com o **código completo
+aprovado por você** no cartão, com selo da pasta onde vai rodar e aviso
+de que roda com as permissões do seu usuário. Negou, não grava nem roda.
+
+- Os arquivos dela ficam em **pasta separada, fora da árvore do
+  projeto** — não se misturam com os arquivos do projeto e não entram
+  no deploy. Ela só edita/apaga os scripts dela, com escrita atômica.
+- Em Ajustes > Boby você escolhe: **temporários** (apagados logo depois
+  de rodar) ou **mantidos** na pasta dela. O cartão diz qual vale antes
+  de aprovar.
+- **Reuso primeiro**: antes de criar, ela lista os que já tem (com
+  resumo de 1 linha). Código idêntico ou muito parecido com um existente
+  é **recusado apontando o existente** para reutilizar/editar — nada de
+  arquivo infinito para a mesma coisa. Teto de 50 scripts guardados por
+  projeto.
+- Você vê tudo na aba **Arquivos da Boby**: lista, código só leitura
+  com destaque de sintaxe e números de linha, copiar e apagar com
+  confirmação — deixando claro que são arquivos dela, fora do projeto.
+- **Leitura aos poucos, sem queimar token**: arquivo grande não é lido
+  inteiro. Ela primeiro pede o resumo/outline (funções, classes,
+  exports com número da linha) ou busca com contexto curto, depois lê
+  só a faixa de linhas que interessa — igual IA em IDE. Vale para
+  arquivos do projeto e para os scripts dela.
+
+## Bloqueio facial
+
+Em Ajustes, um fluxo guiado em 3 passos: **1. crie um PIN** (obrigatório,
+é a garantia de nunca ficar travado fora), **2. cadastre um rosto**
+(dá para cadastrar várias pessoas; câmera oval com borda
+verde/âmbar/vermelha guiando a posição), **3. ative o bloqueio**.
+
+- O app abre bloqueado, tem botão **Bloquear** na barra lateral e pode
+  travar sozinho após minutos de inatividade. Enquanto bloqueado, as
+  funções do app ficam inacessíveis de verdade (não é só uma tela por
+  cima).
+- A **foto nunca é salva**: é analisada na hora e vira um molde
+  numérico criptografado, guardado só nesta máquina. Nada sai do
+  computador.
+- Câmera negada, sem câmera ou modelo falhando: **cai para o PIN** —
+  ninguém fica travado fora. PIN errado 5 vezes seguidas espera 30s.
 
 ## Instalação (Debian/Ubuntu)
 
-Baixe o `.deb` da release mais recente e instale:
+Baixe o `.deb` e instale:
 
 ```bash
-sudo apt install ./home-lab-manager_<version>_amd64.deb
+sudo apt install ./home-lab-manager_<versao>_amd64.deb
 ```
 
-Para buildar a partir do código, veja Requisitos/Como rodar abaixo.
+## Rodar do código / buildar
 
-## Requisitos
-
-- Node.js 20+
-- npm 9+
-- Linux (alvo principal: Debian; empacotamento: `.deb` via
-  electron-builder). As dependências nativas (`better-sqlite3`,
-  `node-pty`) são recompiladas para a ABI do Electron automaticamente
-  pelo hook `postinstall`. No Debian você precisa de
-  `build-essential` + `python3` para a recompilação nativa.
-
-## Como rodar
+Requisitos: Node.js 20+, npm 9+, Linux (alvo principal: Debian). As
+dependências nativas (`better-sqlite3`, `node-pty`) são recompiladas
+para a ABI do Electron pelo hook `postinstall` — no Debian, instale
+`build-essential` e `python3`.
 
 ```bash
 npm install
 
 npm run dev     # desenvolvimento (electron-vite, hot-reload do renderer)
-npm run build   # build de produção em ./out (sem precisar de display)
+npm run build   # build de produção em ./out (não precisa de display)
 npm run start   # preview de um build de produção
-npm run dist    # empacota um .deb em ./release
+npm test        # testes automatizados (node --test)
+npm run dist    # empacota o .deb em ./release
 ```
 
-> O Electron precisa de um servidor de display (X11/Wayland) para mostrar
-> a janela. `npm run build` nunca precisa de display e deve sempre
-> funcionar.
+> O Electron precisa de display (X11/Wayland) para mostrar a janela.
+> `npm run build` e `npm test` não precisam.
 
-O bloqueio facial usa só o descriptor facial da `sensive18` (Human +
-tfjs-node). Os outros motores que ela arrasta (OCR, NSFW, Whisper/CLIP,
-ffmpeg, toxicidade), sourcemaps e modelos não faciais são excluídos do
-pacote nas regras `build.files` do `package.json` — em dev continuam
-instalados normalmente. Sem isso o staging passava de 1,4 GB e o
-`app-builder` morria por falta de memória/disco em máquina fraca.
+Em máquina fraca (4 GB de RAM), feche o app e outros programas pesados
+antes de `npm run dist` — build + app aberto + servidores juntos podem
+travar a máquina. O pacote já é enxugado de propósito: o bloqueio
+facial usa só o descriptor da `sensive18` (Human + tfjs-node), e os
+outros motores que ela arrasta (OCR, NSFW, Whisper/CLIP, ffmpeg…),
+sourcemaps e modelos não faciais ficam fora do `.deb` (regras
+`build.files` do `package.json`); em dev continuam instalados.
 
-## Arquitetura
+## Arquitetura (para quem desenvolve)
 
 Três camadas do Electron com isolamento rigoroso, uma pasta por domínio:
 
@@ -109,51 +309,60 @@ Três camadas do Electron com isolamento rigoroso, uma pasta por domínio:
 src/
   main/                      Processo principal (Node, privilegiado)
     index.js                 BrowserWindow, ciclo de vida, handlers + broadcasts
-    core/
-      db.js                  SQLite interno (better-sqlite3) + migrações sequenciais
-      config.js              Preferência de tema (tabela de configurações)
-      validate.js            Validadores de entrada IPC
-    ipc/
-      router.js              registerHandlers() — validação de canal + envelope {ok,data}
-      handlers.js            app:*, theme:*
+    core/                    SQLite interno + migrações, config, validação IPC
+    ipc/                     registerHandlers() — envelope {ok, data}
     modules/                 Um módulo service+handlers por domínio:
-      projects/  processes/  terminal/  logs/  actions/
-      automations/  sqlite-explorer/  json-explorer/  metrics/  projmon/
-      url-monitor/
+      projects/  processes/  deploy/  agent/  facelock/  editors/
+      terminal/  logs/  actions/  automations/  sqlite-explorer/
+      json-explorer/  metrics/  projmon/  url-monitor/
   preload/
-    index.js                 contextBridge → window.api (a ÚNICA ponte renderer↔main)
+    index.js                 contextBridge → window.api (a ÚNICA ponte)
   renderer/                  UI (JS/HTML/CSS puro, sandboxed, sem Node)
-    app.js                   Shell do app + roteador por hash (Projetos · Terminal · Monitor · Ajustes)
     views/  components/  icons/  styles/
+manual/
+  boby.md                    Manual que a Boby consulta (empacotado)
+test/                        Testes (node --test)
 ```
 
-Cada funcionalidade do renderer fala com o main só por uma função
-`window.api.<domínio>.*` nomeada. Todo handler é registrado via
-`registerHandlers`, valida a entrada no processo principal e retorna o
-envelope uniforme `{ ok, data }` / `{ ok: false, error }`. As
-ferramentas específicas de projeto (comandos, botões, logs, bancos de
-dados, JSON, monitor por projeto, terminal) ficam dentro da tela de
-detalhe do projeto; só as ferramentas gerais (Terminal, Monitor) e os
-Ajustes são globais.
-
-### Segurança
-
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`.
-  O preload é empacotado como CommonJS (exigência do carregador de
-  preload sandboxed).
-- O renderer nunca recebe globais do Node nem o `ipcRenderer` cru — só
-  a superfície estreita e nomeada `window.api`.
-- Toda execução de comando/botão/processo usa
-  `spawn(exec, args, {shell:false})`, com executável e argumentos
-  separados. O renderer só pode referenciar um **id de comando/botão
-  já persistido**; nunca pode passar uma string de comando crua para
-  ser executada (o PTY do Terminal interativo é o único shell
-  intencional e isolado).
+  O renderer só enxerga a superfície nomeada `window.api`.
+- Todo handler valida a entrada no processo principal e retorna o
+  envelope uniforme `{ ok, data }` / `{ ok: false, error }`.
+- Comando de projeto roda com `spawn(exec, args, { shell: false })`,
+  executável e argumentos separados. O renderer só referencia um **id
+  de comando já persistido**, nunca uma string crua (o PTY do Terminal
+  interativo é o único shell intencional).
+- O harness da Boby usa a biblioteca `tools-llm`: loop modelo →
+  ferramentas → resultados, com teto de rodadas, anti-repetição e
+  resumo do que achou se estourar o limite. As ações sensíveis passam
+  por um **portão de permissão único** no processo principal.
+- Estado do app (projetos, comandos, histórico de chat, ajustes) fica
+  num SQLite local na pasta de dados do usuário; as cópias isoladas
+  ficam em `deployments/<id>/` nessa mesma pasta.
 
-### Temas
+## Limites honestos
 
-O `nativeTheme.themeSource` no main controla o modo claro/escuro
-resolvido. `api.theme.set('light'|'dark'|'system')` persiste a escolha e
-atualiza o `nativeTheme`; o main faz broadcast de `theme:changed` e o
-renderer define `data-theme` no `<body>` para o `tokens.css` reagir na
-hora.
+- **Cópia isolada é isolamento por diretório, não sandbox.** O servidor
+  roda com as permissões do seu usuário, como rodaria no terminal. A
+  cópia protege de alteração surpresa e de misturar desenvolvimento com
+  produção — não é uma jaula de segurança contra código malicioso.
+- **Sem túnel, sem domínio, sem nuvem** — por decisão de escopo. Expor
+  o servidor é trabalho do projeto.
+- **Linux primeiro**: o pacote é `.deb`. Outros sistemas não são alvo
+  atual.
+- **Fechar o app para os servidores** que ele roda (com aviso e
+  confirmação). Não é um serviço do sistema rodando em segundo plano.
+- Os testes automatizados cobrem a lógica (deploy, banco de produção,
+  permissão da Boby, scripts, leitura paginada, bloqueio facial…), mas
+  **clique real na janela** continua sendo o teste que vale para a
+  experiência — nem tudo foi exercitado clicando em toda versão.
+- A Boby depende da sua chave e do provedor escolhido: sem chave, sem
+  saldo ou com o provedor fora do ar, o chat mostra o erro e o resto do
+  app segue funcionando normalmente.
+- O reconhecimento facial é local e calibrado para destravar o app na
+  sua máquina — não é biometria de alta segurança nem substitui a senha
+  do sistema.
+
+## Licença
+
+MIT (declarada no `package.json`).
