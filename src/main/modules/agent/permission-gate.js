@@ -29,7 +29,10 @@ export const SENSITIVE_TOOLS = Object.freeze([
   'voltar_versao',
   'baixar_banco',
   'baixar_copia_isolada',
-  'editar_package_json'
+  'editar_package_json',
+  'criar_e_rodar_script_node',
+  'editar_script_node',
+  'apagar_script_node'
 ])
 
 // Chaves que o modelo poderia tentar usar pra fingir aprovação ou
@@ -54,7 +57,10 @@ const DENIALS = {
   rodar_comando: 'O usuário NÃO aprovou esse comando. Não rode de novo sem ele pedir.',
   aplicar_alteracoes: 'O usuário NÃO aprovou aplicar. Não insista.',
   voltar_versao: 'O usuário NÃO aprovou o rollback. Não insista.',
-  editar_package_json: 'O usuário NÃO aprovou a edição do package.json. Não insista nem tente de outro jeito.'
+  editar_package_json: 'O usuário NÃO aprovou a edição do package.json. Não insista nem tente de outro jeito.',
+  criar_e_rodar_script_node: 'O usuário NÃO aprovou o script. Não gravei nem rodei nada. Não insista nem tente de outro jeito.',
+  editar_script_node: 'O usuário NÃO aprovou a edição do script. Não insista.',
+  apagar_script_node: 'O usuário NÃO aprovou apagar o script. Não insista.'
 }
 
 function denialFor(name) {

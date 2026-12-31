@@ -113,6 +113,6 @@ test('fiação: tool com selo+diff, fora do autônomo, manual e prompt atualizad
   const panel = readFileSync(path.join(root, 'src/renderer/components/agent-panel.js'), 'utf8')
   assert.match(panel, /agent-confirm__diff-line--out/)
   const manual = readFileSync(path.join(root, 'manual/boby.md'), 'utf8')
-  assert.match(manual, /única escrita é editar o package\.json por linha/)
+  assert.match(manual, /única escrita é\s*\n?\s*`editar_package_json`/)
   assert.doesNotMatch(manual, /mas nunca altera arquivo/)
 })

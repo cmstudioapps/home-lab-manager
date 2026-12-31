@@ -239,6 +239,13 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
       </div>
       <label class="switch"><input type="checkbox" id="agent-sound-input" aria-label="Som do Boby" /><span class="switch__slider"></span></label>
     </div>
+    <div class="settings-row">
+      <div>
+        <div class="settings-row__label">Arquivos da Boby temporários</div>
+        <div class="settings-row__hint">Ligado: o script que ela cria é apagado logo depois de rodar. Desligado: fica guardado na pasta dela, fora da árvore do projeto — nos dois casos, nunca dentro do projeto.</div>
+      </div>
+      <label class="switch"><input type="checkbox" id="agent-scripts-temporary-input" aria-label="Arquivos da Boby temporários" /><span class="switch__slider"></span></label>
+    </div>
   `
   section.appendChild(agentCard)
 
@@ -253,6 +260,7 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
   const modelOptions = agentCard.querySelector('#agent-model-options')
   const modelSave = agentCard.querySelector('#agent-model-save')
   const soundInput = agentCard.querySelector('#agent-sound-input')
+  const scriptsTemporaryInput = agentCard.querySelector('#agent-scripts-temporary-input')
   let agentSettings = null
 
   function selectedProvider(settings = agentSettings) {
@@ -302,6 +310,7 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
       return option
     }))
     soundInput.checked = settings.soundEnabled !== false
+    scriptsTemporaryInput.checked = settings.scriptsTemporary === true
   }
   window.api.agent.getSettings().then(renderAgentSettings).catch(() => {
     keyStatus.textContent = 'Indisponível'
@@ -374,6 +383,20 @@ export function renderSettingsView({ themeState, onThemeSelect, onUxChanged, onF
   modelSave.addEventListener('click', saveModel)
   modelInput.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') saveModel()
+  })
+  scriptsTemporaryInput.addEventListener('change', async () => {
+    try {
+      renderAgentSettings(await window.api.agent.setScriptsTemporary(scriptsTemporaryInput.checked), { preserveModelInput: true })
+      showToast({
+        title: scriptsTemporaryInput.checked ? 'Arquivos da Boby temporários' : 'Arquivos da Boby mantidos',
+        text: scriptsTemporaryInput.checked
+          ? 'O script dela é apagado logo depois de rodar.'
+          : 'O script dela fica guardado na pasta dela, fora do projeto.',
+        variant: 'info'
+      })
+    } catch {
+      scriptsTemporaryInput.checked = !scriptsTemporaryInput.checked
+    }
   })
   soundInput.addEventListener('change', async () => {
     try {

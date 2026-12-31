@@ -8,7 +8,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { getDb } from '../../core/db.js'
 import { getProject } from '../projects/service.js'
-import { getActiveConfig, isAutonomous, setAutonomousSetting } from './settings.js'
+import { getActiveConfig, isAutonomous, setAutonomousSetting, isScriptsTemporary } from './settings.js'
 import { listCommands } from '../projects/commands-service.js'
 import * as processManager from '../processes/manager.js'
 import * as deploy from '../deploy/service.js'
@@ -108,7 +108,8 @@ function systemPrompt(project) {
     'Responda em português, direto, sem rodeio. Você ajuda a operar este servidor: iniciar/parar, modo isolado, recursos, logs, ler arquivos e consultar bancos.',
     '',
     'REGRAS DURAS:',
-    '- Você NÃO altera arquivos, com UMA exceção: editar o package.json por linha (editar_package_json), nunca o arquivo inteiro, e só depois que o usuário aprova o diff na tela. Não tente contornar isso com comandos.',
+    '- Você NÃO altera arquivos do projeto, com UMA exceção: editar o package.json por linha (editar_package_json), nunca o arquivo inteiro, e só depois que o usuário aprova o diff na tela.',
+    '- Script Node seu fica em pasta sua separada, fora do projeto: você cria/edita/apaga/roda só os seus scripts ali (criar_e_rodar_script_node), sempre com o código completo aprovado pelo usuário na tela. Quem dispara a permissão é o app, não você.',
     '- Banco de dados é somente leitura (SELECT).',
     '- Comando arbitrário só roda depois que o usuário aprova na tela; se ele negar, não insista.',
     '- Nunca invente estado: se não sabe, use uma ferramenta pra conferir.',
@@ -207,6 +208,10 @@ function downloadCtx(projectId, sender) {
     // Backup do package.json antes da única escrita do Boby fica
     // fora do projeto (não suja a pasta nem entra no deploy).
     backupDir: path.join(app.getPath('userData'), 'boby-backups', String(projectId)),
+    // Scripts da Boby fora da árvore do projeto, por projeto:
+    // arquivo dela não se mistura com arquivo do projeto.
+    scriptsDir: path.join(app.getPath('userData'), 'boby-scripts', String(projectId)),
+    scriptsTemporary: isScriptsTemporary(),
     async downloadFile(filePath) {
       const result = await dialog.showSaveDialog(win, { title: 'Baixar cópia do arquivo', defaultPath: path.basename(filePath) })
       if (result.canceled || !result.filePath) return { canceled: true }

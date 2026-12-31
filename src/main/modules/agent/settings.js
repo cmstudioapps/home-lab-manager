@@ -94,6 +94,9 @@ export function getPublicSettings() {
     model: active.model,
     providers,
     soundEnabled: getSetting('agent.soundEnabled') !== '0',
+    // Arquivos da Boby: temporários (apaga após rodar) ou mantidos
+    // na pasta dela fora do projeto. Padrão: manter.
+    scriptsTemporary: getSetting('agent.scriptsTemporary') === '1',
     // Onde uma chave salva agora vai ficar: chaveiro do sistema ou
     // criptografia local. Salvar nunca é recusado por falta de chaveiro.
     preferredKeyStorage: systemEncryptionAvailable(safeStorage) ? 'system' : 'local',
@@ -111,6 +114,15 @@ export function setProvider(providerId) {
 export function setSoundEnabled(enabled) {
   setSetting('agent.soundEnabled', enabled ? '1' : '0')
   return getPublicSettings()
+}
+
+export function setScriptsTemporary(enabled) {
+  setSetting('agent.scriptsTemporary', enabled ? '1' : '0')
+  return getPublicSettings()
+}
+
+export function isScriptsTemporary() {
+  return getSetting('agent.scriptsTemporary') === '1'
 }
 
 export function isAutonomous(projectId) {

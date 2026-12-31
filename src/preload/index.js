@@ -303,6 +303,7 @@ const api = {
     setApiKey: (provider, apiKey) => invoke('agent:setApiKey', provider, apiKey),
     setModel: (provider, model) => invoke('agent:setModel', provider, model),
     setSound: (enabled) => invoke('agent:setSound', enabled),
+    setScriptsTemporary: (enabled) => invoke('agent:setScriptsTemporary', enabled),
     getAutonomous: (projectId) => invoke('agent:getAutonomous', projectId),
     setAutonomous: (projectId, enabled) => invoke('agent:setAutonomous', projectId, enabled),
     history: (projectId) => invoke('agent:history', projectId),

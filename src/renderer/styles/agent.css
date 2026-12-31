@@ -228,6 +228,11 @@ body.is-resizing-boby {
   background: rgba(0, 0, 0, 0.25);
   word-break: break-all;
   white-space: pre-wrap;
+  /* Código completo do script no cartão: rola dentro, sem estourar a tela. */
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 .agent-confirm__actions {

@@ -3,7 +3,8 @@
 // ver/ativar/desativar modo isolado, RAM/CPU/rede, iniciar/parar
 // servidor e comandos, ler arquivos, buscar no banco isolado e no
 // da pasta original. Única escrita: editar o package.json por
-// linha, com diff na tela (package-json-edit.js).
+// linha, com diff na tela (package-json-edit.js); e script Node
+// dela em pasta separada fora do projeto (node-script.js).
 //
 // PERMISSÃO (ordem do Caio): quem dispara a solicitação é o APP,
 // não o agente. Toda ação sensível (SENSITIVE_TOOLS) passa pelo
@@ -29,6 +30,10 @@ import { parseDiagnosticCommand, blockedSqlReason, isSecretPath, resolveInside, 
 import { lerManual, consultarManual, pesquisarManual } from './manual.js'
 import { applyPackageJsonEdit, diffTexto, lerPackageJsonEditavel, planPackageJsonEdit } from './package-json-edit.js'
 import { SENSITIVE_TOOLS, wrapSensitiveTools } from './permission-gate.js'
+import {
+  criarERodarScriptNode, listarScriptsNode, editarScriptNode, apagarScriptNode,
+  validarNomeScript, validarCodigo, validarArgumentos, textoConfirmacao
+} from './node-script.js'
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', 'vendor'])
 const COMMAND_TIMEOUT_MS = 30000
@@ -452,6 +457,57 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
       return `package.json editado (${result.diff.length} linha(s)) na ${isolada ? 'cópia isolada (produção)' : 'pasta original (desenvolvimento)'}. Backup do anterior em ${result.backupPath}. Se o servidor está rodando, pode precisar reiniciar pra valer.`
     },
 
+    async criar_e_rodar_script_node(params) {
+      // Pasta vigente só como cwd e selo; o arquivo fica na pasta
+      // dela (userData por projeto), fora da árvore do projeto.
+      const settings = deploy.getProjectDeploySettings(projectId)
+      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+      const cwd = isolada ? deploy.currentSnapshotDir(projectId) : project.directory
+      const result = await criarERodarScriptNode({
+        scriptsDir: ctx.scriptsDir,
+        cwd,
+        nome: params?.nome,
+        codigo: params?.codigo,
+        argumentos: params?.argumentos,
+        temporario: Boolean(ctx.scriptsTemporary),
+        // Aprovação já aconteceu no portão, com código completo.
+        confirm: async () => true
+      })
+      if (!result.aplicado) return 'O usuário NÃO aprovou o script. Não gravei nem rodei nada. Não insista nem tente de outro jeito.'
+      return `Script ${result.nome} ${result.temporario ? 'rodado e apagado (temporário)' : 'gravado na pasta da Boby (fora do projeto)'} e rodado na ${isolada ? 'cópia isolada (produção)' : 'pasta original (desenvolvimento)'}.
+${result.saida}`
+    },
+
+    async listar_scripts_node() {
+      const nomes = await listarScriptsNode({ scriptsDir: ctx.scriptsDir })
+      return nomes.length ? json({ scriptsDaBoby: nomes }) : 'A Boby ainda não tem nenhum script dela neste projeto.'
+    },
+
+    async editar_script_node(params) {
+      const settings = deploy.getProjectDeploySettings(projectId)
+      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+      const result = await editarScriptNode({
+        scriptsDir: ctx.scriptsDir,
+        nome: params?.nome,
+        codigo: params?.codigo,
+        confirm: async () => true
+      })
+      if (!result.aplicado) return 'O usuário NÃO aprovou a edição do script. Não insista.'
+      return `Script ${result.nome} editado na pasta da Boby. Não rodei — pra rodar, usa criar_e_rodar_script_node com o mesmo nome e código.`
+    },
+
+    async apagar_script_node(params) {
+      const settings = deploy.getProjectDeploySettings(projectId)
+      const isolada = settings.productionMode && deploy.hasDeployment(projectId)
+      const result = await apagarScriptNode({
+        scriptsDir: ctx.scriptsDir,
+        nome: params?.nome,
+        confirm: async () => true
+      })
+      if (!result.aplicado) return 'O usuário NÃO aprovou apagar o script. Não insista.'
+      return `Script ${result.nome} apagado da pasta da Boby.`
+    },
+
     async resumir_projeto() {
       const settings = deploy.getProjectDeploySettings(projectId)
       const files = await walkFiles(project.directory)
@@ -581,6 +637,52 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
         senha: senhaPin(),
         _aprovado: { rootDir, isolada, conteudo, diff }
       }
+    },
+    criar_e_rodar_script_node: async (params) => {
+      try {
+        const nome = validarNomeScript(params?.nome)
+        const codigo = validarCodigo(params?.codigo)
+        const argumentos = validarArgumentos(params?.argumentos)
+        const { isolada } = vigente()
+        const existentes = await listarScriptsNode({ scriptsDir: ctx.scriptsDir })
+        return {
+          comando: textoConfirmacao({ nome, codigo, argumentos, jaExiste: existentes.includes(nome), temporario: Boolean(ctx.scriptsTemporary) }),
+          titulo: 'O Boby quer criar e rodar este script Node:',
+          pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+          senha: senhaPin()
+        }
+      } catch (err) { return { erro: err.message } }
+    },
+    editar_script_node: async (params) => {
+      try {
+        const nome = validarNomeScript(params?.nome)
+        const codigo = validarCodigo(params?.codigo)
+        if (!(await listarScriptsNode({ scriptsDir: ctx.scriptsDir })).includes(nome)) {
+          return { erro: `Não existe script dela chamado ${nome}. Ela só edita os próprios scripts, na pasta dela — arquivo do projeto ela não edita.` }
+        }
+        const { isolada } = vigente()
+        return {
+          comando: `⚠ Editar script da Boby: ${nome} (pasta dela, fora do projeto)\n--- código completo novo ---\n${codigo}`,
+          titulo: 'O Boby quer editar um script dela:',
+          pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+          senha: senhaPin()
+        }
+      } catch (err) { return { erro: err.message } }
+    },
+    apagar_script_node: async (params) => {
+      try {
+        const nome = validarNomeScript(params?.nome)
+        if (!(await listarScriptsNode({ scriptsDir: ctx.scriptsDir })).includes(nome)) {
+          return { erro: `Não existe script dela chamado ${nome} pra apagar.` }
+        }
+        const { isolada } = vigente()
+        return {
+          comando: `⚠ Apagar o script da Boby: ${nome} (pasta dela, fora do projeto). Arquivo do projeto ela não apaga.`,
+          titulo: 'O Boby quer apagar um script dela:',
+          pasta: pastaInfo(project, isolada ? 'isolada' : 'original'),
+          senha: senhaPin()
+        }
+      } catch (err) { return { erro: err.message } }
     }
   }
   return wrapSensitiveTools(tools, descriptors, ctx.requestConfirm)
@@ -610,5 +712,7 @@ Ferramentas (use marcadores, um por linha, JSON como parâmetro quando houver):
 - [[!baixar_banco:{"onde":"isolado","banco":"dados.db"}]] / [[!baixar_copia_isolada]] — o app pede confirmação (e PIN, se houver) antes
 - [[!resumir_projeto]] — resumo geral do projeto
 - [[!editar_package_json:{"edicoes":[{"linha":5,"novoTexto":"  \"start\": \"node server.js\","}]}]] — ÚNICA escrita: package.json da pasta vigente, por linha (troca; "novoTexto":null apaga; {"inserirApos":5,"novoTexto":"..."} insere), nunca o arquivo inteiro; usuário confirma vendo o diff. Lê o arquivo antes pra acertar o número da linha
+- [[!criar_e_rodar_script_node:{"nome":"checar.js","codigo":"console.log('oi')"}]] — cria script Node na pasta DELA (fora do projeto, não se mistura) e roda na pasta vigente, sem shell, com timeout; código completo vai no cartão e o usuário aprova antes — negou, não grava nem roda. Roda com permissões do usuário: avise isso
+- [[!listar_scripts_node]] / [[!editar_script_node:{"nome":"checar.js","codigo":"..."}]] / [[!apagar_script_node:{"nome":"checar.js"}]] — só os scripts dela, com confirmação pra editar/apagar; arquivo do projeto ela NÃO edita nem apaga (única exceção: package.json por linha)
 - [[!consultar_banco:{"onde":"original","banco":"dados.db","sql":"SELECT * FROM usuarios LIMIT 10"}]] — SOMENTE leitura
 `.trim()
