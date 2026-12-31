@@ -44,7 +44,8 @@ function parseLine(rawLine) {
   const at = rawLine.slice(0, firstTab)
   const stream = rawLine.slice(firstTab + 1, secondTab)
   const escaped = rawLine.slice(secondTab + 1)
-  const text = escaped.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\\\/g, '\\')
+  // Passada única: replaces em sequência interpretavam o "\n" de "C:\new" como quebra de linha.
+  const text = escaped.replace(/\\([\\nt])/g, (_, c) => ({ n: '\n', t: '\t' })[c] ?? c)
   return { at, stream, text }
 }
 
@@ -88,50 +89,48 @@ export function readPage(projectId, commandId, options = {}) {
 
     /** @type {Array<{ at: string|null, stream: string, text: string }>} */
     const matched = []
-    let carry = '' // partial line fragment spilled across chunk boundaries
-    let reachedStart = false
+    // Linha dividida entre blocos, em bytes para não cortar caractere UTF-8.
+    let carry = Buffer.alloc(0)
+    // Offset da linha mais antiga já lida; cursor da próxima página.
+    let cursor = readEnd
 
     const buffer = Buffer.alloc(CHUNK_BYTES)
 
     while (readEnd > 0 && matched.length < limit) {
       const chunkStart = Math.max(0, readEnd - CHUNK_BYTES)
-      const bytesToRead = readEnd - chunkStart
-      const bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, chunkStart)
-      const chunkText = buffer.toString('utf-8', 0, bytesRead) + carry
+      const bytesRead = fs.readSync(fd, buffer, 0, readEnd - chunkStart, chunkStart)
+      const block = Buffer.concat([buffer.subarray(0, bytesRead), carry])
 
-      const parts = chunkText.split('\n')
-      // The first element may be a partial line continued from an
-      // earlier (further back) chunk — stash it as carry unless we've
-      // hit the start of the file, in which case it's a real line.
-      carry = chunkStart > 0 ? parts.shift() : ''
-      if (chunkStart === 0) reachedStart = true
-
-      const lineTexts = parts
-      // Walk this chunk's lines newest-to-oldest so we stop as soon as
+      // Walk this block's lines newest-to-oldest so we stop as soon as
       // `limit` matches are found without over-reading.
-      for (let i = lineTexts.length - 1; i >= 0; i--) {
-        const raw = lineTexts[i]
-        if (raw.length === 0) continue
-        const parsed = parseLine(raw)
-        if (streamFilter && parsed.stream !== streamFilter) continue
-        if (search && !parsed.text.toLowerCase().includes(search)) continue
-        matched.push(parsed)
-        if (matched.length >= limit) break
+      let lineEnd = block.length
+      while (matched.length < limit) {
+        const newline = lineEnd > 0 ? block.lastIndexOf(0x0a, lineEnd - 1) : -1
+        // No newline before it: the line continues in an earlier block,
+        // unless this block already starts at the beginning of the file.
+        if (newline === -1 && chunkStart > 0) break
+
+        const raw = block.toString('utf-8', newline + 1, lineEnd)
+        cursor = chunkStart + newline + 1
+        lineEnd = Math.max(newline, 0)
+
+        if (raw.length > 0) {
+          const parsed = parseLine(raw)
+          const matches =
+            (!streamFilter || parsed.stream === streamFilter) &&
+            (!search || parsed.text.toLowerCase().includes(search))
+          if (matches) matched.push(parsed)
+        }
+        if (newline === -1) break
       }
 
+      carry = block.subarray(0, lineEnd)
       readEnd = chunkStart
-      if (reachedStart) break
     }
 
     matched.reverse() // oldest-first within the page
 
-    // `reachedStart` means we scanned all the way to byte 0 of the file
-    // in this call, so there is nothing older left to page in,
-    // regardless of whether the page ended up full. Otherwise, the
-    // remaining unscanned prefix starts at `readEnd` (the start of the
-    // last chunk we read), which becomes the cursor for the next
-    // "load older" call.
-    const nextBefore = reachedStart ? null : readEnd || null
+    const nextBefore = cursor > 0 ? cursor : null
 
     return { lines: matched, nextBefore, size }
   } finally {
