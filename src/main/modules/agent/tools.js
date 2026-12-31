@@ -395,7 +395,7 @@ export function buildTools(projectId, ctx, { readOnly = false } = {}) {
 
     async aplicar_alteracoes() {
       const approved = await ctx.requestConfirm({
-        comando: 'Aplicar alterações da pasta original na cópia isolada (deploy)',
+        comando: 'Aplicar alterações da pasta original na cópia isolada (deploy). O banco de produção é preservado — aplicar nunca substitui os dados gravados em produção.',
         titulo: 'O Boby quer aplicar as alterações:',
         origem: pastaInfo(project, 'original'),
         pasta: pastaInfo(project, 'isolada')

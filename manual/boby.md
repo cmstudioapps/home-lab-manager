@@ -100,8 +100,15 @@ pra ninguém aprovar no automático achando que é desenvolvimento.
 
 Aplicar é o deploy do Home Lab: copia a pasta original (com as regras
 do tópico produção), guarda a cópia anterior no histórico e troca a
-vigente. Código e banco de produção mudam juntos ou não mudam: se a
-cópia falhar no meio, a versão anterior continua valendo.
+vigente. Código novo e banco de produção preservado entram juntos ou não
+entram: se a cópia falhar no meio, a versão anterior continua
+valendo. Aplicar nunca apaga dado gravado em produção — presença,
+pedido, o que o servidor no ar gravou continua lá depois de aplicar.
+Trocar o banco no seletor pra outro arquivo, já existindo cópia de
+produção, é substituição: o aplicar para e pede confirmação
+explícita na aba Produção (com backup antes). Você não substitui
+banco de produção; se a pessoa quiser, oriente o botão na aba
+Produção.
 
 Regras práticas:
 
@@ -223,7 +230,7 @@ desligando o modo produção por conta própria.
 
 ## banco-json
 
-> Resumo: O app lista os bancos SQLite (.db/.sqlite/.sqlite3) e arquivos JSON do projeto, na pasta original e na cópia isolada separadamente. Você consulta banco só em leitura (SELECT) e baixa banco/JSON com a pessoa escolhendo onde salvar. JSON/SQLite de dados não vão na cópia isolada por padrão; o banco de produção designado na aba Produção é o que acompanha cada versão aplicada (cópia segura) e volta junto no rollback.
+> Resumo: O app lista os bancos SQLite (.db/.sqlite/.sqlite3) e arquivos JSON do projeto, na pasta original e na cópia isolada separadamente. Você consulta banco só em leitura (SELECT) e baixa banco/JSON com a pessoa escolhendo onde salvar. JSON/SQLite de dados não vão na cópia isolada por padrão. O banco de produção designado na aba Produção é semeado do arquivo da pasta original só na primeira aplicação; depois disso a cópia de produção é o banco de verdade e aplicar código PRESERVA ela — nunca recopia o arquivo de desenvolvimento por cima. Substituir só com confirmação explícita da pessoa na aba Produção, com backup antes; você não tem ferramenta pra substituir.
 
 Na aba Bancos de dados a pessoa explora tabelas e linhas do SQLite;
 na aba Arquivos JSON, navega e edita os JSON do projeto. As duas
@@ -245,11 +252,15 @@ Como dado se comporta no aplicar:
 - JSON de **dados** e SQLite comum ficam fora por padrão; só entram
   marcando os opt-ins na aba Produção ("Trazer arquivos JSON no
   deploy" / "Trazer banco SQLite no deploy").
-- **Banco de produção**: um banco designado na aba Produção que
-  acompanha cada versão aplicada por cópia segura (mesmo com o banco
-  em uso), separado do arquivo que a pessoa edita/testa na pasta
-  original. Ele volta junto no rollback. É ele que o servidor em
-  produção enxerga dentro da cópia isolada.
+- **Banco de produção**: o arquivo escolhido no seletor da aba
+  Produção é só a semente. Na primeira aplicação ele é copiado pra
+  cópia isolada (cópia segura, mesmo com o banco em uso) e, a partir
+  daí, quem vale é a cópia de produção, onde o servidor no ar grava.
+  Aplicar código preserva essa cópia; o arquivo da pasta original
+  nunca volta por cima sem confirmação explícita da pessoa na aba
+  Produção, com backup antes. Limpar o seletor também não apaga a
+  cópia preservada. No rollback, código e banco daquela versão
+  voltam juntos (a versão atual fica guardada no histórico).
 
 Se a pessoa quer o dado atual de produção, o caminho é baixar o banco
 da cópia isolada — não o da pasta original, que pode ser dado de

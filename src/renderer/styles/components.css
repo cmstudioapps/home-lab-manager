@@ -2403,6 +2403,8 @@ select.field__input { cursor: pointer; }
 .deploy-check-row input { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
 .deploy-check-row .settings-row__label, .deploy-check-row .settings-row__hint { display: block; }
 .deploy-db-select { max-width: 320px; }
+.deploy-db-status { margin: var(--space-2) 0; }
+.deploy-db-replace { margin-bottom: var(--space-3); color: var(--color-danger); }
 .deploy-history-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: 10px 0; border-top: 1px solid var(--color-border); }
 .deploy-history-row .btn svg { width: 16px; height: 16px; flex-shrink: 0; }
 

@@ -21,7 +21,7 @@ test('deploy: fingerprint calculado ANTES da cópia', () => {
 test('deploy: cleanup _tmp em finally e lock por projeto em deploy/rollback', () => {
   const src = read('src/main/modules/deploy/service.js')
   assert.match(src, /\} finally \{\n\s+await fs\.rm\(tmpDir/)
-  assert.match(src, /export function deploy\(projectId, deps\) \{\n\s+return withProjectDeployLock/)
+  assert.match(src, /export function deploy\(projectId, deps, options = \{\}\) \{\n\s+return withProjectDeployLock/)
   assert.match(src, /export function rollback\(projectId, snapshotId, deps\) \{\n\s+return withProjectDeployLock/)
 })
 

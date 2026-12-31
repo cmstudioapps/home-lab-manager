@@ -15,10 +15,12 @@
 // princípio antes de entrar.
 //
 // Mirrors the same guarantee for one designated database file per
-// project: a "production" copy is taken via better-sqlite3's WAL-safe
-// `.backup()` API (never a raw byte copy, which could grab an
-// in-flight write), kept separate from the live file the user keeps
-// editing/testing against in the SQLite explorer.
+// project: the file picked in the select is only the SEED. The first
+// deploy copies it (better-sqlite3 WAL-safe `.backup()`, never a raw
+// byte copy) into the isolated snapshot; from then on the production
+// copy inside the snapshot is the real database and re-applying code
+// PRESERVES it. Replacing it with the live folder's file only happens
+// with explicit confirmation, after a backup — see production-db.js.
 //
 // SAFETY INVARIANTS (audited):
 //   - The live project directory is only ever READ from here, never
@@ -46,6 +48,7 @@ import {
   isInside,
   isValidSnapshotId
 } from './filter.js'
+import { decideProductionDbAction, placeProductionDb, backupProductionDb } from './production-db.js'
 
 export { COPY_FILTER_VERSION, buildCopyFilter, isInside } from './filter.js'
 
@@ -78,7 +81,7 @@ function dbDeployDir(projectId) {
  * pra o ../siteweb continuar resolvendo igual na pasta original.
  * Sem isso a página servida de fora do projeto dá Cannot GET.
  */
-const RESERVED_DEPLOY_NAMES = new Set(['current', 'history', 'db', 'current-meta.json'])
+const RESERVED_DEPLOY_NAMES = new Set(['current', 'history', 'db', 'db-backups', 'current-meta.json'])
 
 function extraFolderDir(projectId, name) {
   return path.join(projectDeployDir(projectId), name)
@@ -685,30 +688,40 @@ export async function hasPendingChanges(projectId) {
 }
 
 /**
- * Takes a WAL-safe snapshot of the designated production database (if
- * any) into the deploy folder, at the same relative path it has inside
- * the project directory — so the deployed code's own relative path to
- * its database file keeps resolving correctly. Written into the new
- * snapshot BEFORE the swap, so code and db change together or not at
- * all; the previous snapshot (with its db) is kept in history.
- * @param {string} snapshotDir
- * @param {string} projectDirectory
- * @param {string} dbSourcePath
+ * Cópia WAL-safe de um banco SQLite: better-sqlite3 .backup() produz
+ * snapshot consistente mesmo com escrita em andamento — fs.copyFile
+ * cru poderia pegar leitura rasgada. É o backupDb injetado na regra
+ * de produção (production-db.js).
  */
-async function snapshotProductionDb(snapshotDir, projectDirectory, dbSourcePath) {
-  const relative = path.relative(projectDirectory, dbSourcePath)
-  const destPath = path.join(snapshotDir, relative)
+async function backupDbFile(sourcePath, destPath) {
   await fs.mkdir(path.dirname(destPath), { recursive: true })
-
-  // better-sqlite3's .backup() is WAL-aware and produces a consistent
-  // snapshot even if the live file is mid-write — a plain fs.copyFile
-  // could otherwise grab a torn read.
-  const source = new Database(dbSourcePath, { readonly: true, fileMustExist: true })
+  const source = new Database(sourcePath, { readonly: true, fileMustExist: true })
   try {
     await source.backup(destPath)
   } finally {
     source.close()
   }
+}
+
+/**
+ * Onde está a cópia de produção vigente do banco designado: dentro do
+ * snapshot atual, no caminho relativo gravado no meta do último
+ * aplicar. Meta adulterado apontando pra fora do snapshot é recusado
+ * — esse caminho vira leitura e backup, nunca pode escapar.
+ */
+function currentProductionDb(projectId) {
+  const meta = readMetaSync(currentMetaPath(projectId))
+  const deployedRelativePath = meta?.productionDbRelativePath ?? null
+  if (!deployedRelativePath) return { deployedRelativePath: null, productionDbPath: null, hasProductionCopy: false }
+  const productionDbPath = path.join(currentSnapshotDir(projectId), deployedRelativePath)
+  if (!isInside(currentSnapshotDir(projectId), productionDbPath)) {
+    throw new Error('O registro da versão aplicada aponta o banco de produção pra fora da cópia isolada. Aplique de novo pra corrigir.')
+  }
+  let hasProductionCopy = false
+  try {
+    hasProductionCopy = fsSync.statSync(productionDbPath).isFile()
+  } catch { /* sem cópia ainda: próxima aplicação semeia */ }
+  return { deployedRelativePath, productionDbPath, hasProductionCopy }
 }
 
 /**
@@ -725,11 +738,15 @@ async function snapshotProductionDb(snapshotDir, projectDirectory, dbSourcePath)
  *   wireToProcessManager). The caller (handlers.js) already imports
  *   both commandsService and processManager normally.
  */
-export function deploy(projectId, deps) {
-  return withProjectDeployLock(projectId, () => deployLocked(projectId, deps))
+export function deploy(projectId, deps, options = {}) {
+  return withProjectDeployLock(projectId, () => deployLocked(projectId, deps, options))
 }
 
-async function deployLocked(projectId, { listProjectCommandStatuses }) {
+async function deployLocked(projectId, { listProjectCommandStatuses }, options = {}) {
+  // Substituir o banco de produção pelo arquivo da pasta original só
+  // com confirmação explícita da pessoa (botão próprio na aba
+  // Produção). Aplicar código, sozinho, nunca substitui.
+  const replaceProductionDb = options?.replaceProductionDb === true
   const directory = getProjectDirectory(projectId)
   // Extras efetivas detectadas na hora de aplicar: irmã referenciada
   // entra sozinha, sem clique prévio.
@@ -779,10 +796,49 @@ async function deployLocked(projectId, { listProjectCommandStatuses }) {
       })
     }
 
-    // Db snapshot goes into the NEW snapshot before the swap: if it
-    // fails, current stays untouched instead of new code without db.
-    if (productionDbSourcePath) {
-      await snapshotProductionDb(tmpDir, directory, productionDbSourcePath)
+    // Banco designado: preservar a cópia de produção é o padrão —
+    // reaplicar código não apaga dado gravado no ar. Substituir pelo
+    // arquivo da pasta original só com confirmação explícita, e com
+    // backup antes; trocar o seletor pra outro arquivo com cópia de
+    // produção existente para aqui pedindo essa confirmação.
+    const designatedRelativePath = productionDbSourcePath
+      ? path.relative(directory, productionDbSourcePath)
+      : null
+    const currentDb = currentProductionDb(projectId)
+    const { action: productionDbAction } = decideProductionDbAction({
+      designatedRelativePath,
+      deployedRelativePath: currentDb.deployedRelativePath,
+      hasProductionCopy: currentDb.hasProductionCopy,
+      replaceConfirmed: replaceProductionDb
+    })
+    if (productionDbAction === 'needs-confirmation') {
+      throw new Error(
+        `O banco de produção mudou no seletor (antes: ${currentDb.deployedRelativePath}; agora: ${designatedRelativePath}) e já existe dado gravado em produção. ` +
+        'Aplicar assim trocaria o banco de produção. Confirme a substituição na aba Produção — um backup é feito antes.'
+      )
+    }
+    let productionDbBackup = null
+    if (productionDbAction === 'replace' || productionDbAction === 'remove') {
+      const backup = await backupProductionDb({
+        productionDbPath: currentDb.productionDbPath,
+        backupDir: path.join(rootDir, 'db-backups'),
+        stamp: newSnapshotId(),
+        backupDb: backupDbFile
+      })
+      productionDbBackup = backup.backupName
+    }
+    // Banco entra no snapshot NOVO antes do swap: se falhar, o atual
+    // fica intacto em vez de código novo sem banco.
+    if (productionDbAction !== 'none') {
+      await placeProductionDb({
+        action: productionDbAction,
+        devDbPath: productionDbSourcePath,
+        productionDbPath: currentDb.productionDbPath,
+        // Sem designado mas com cópia preservada, ela volta pra
+        // posição de onde veio — limpar o seletor não apaga dado.
+        destPath: path.join(tmpDir, designatedRelativePath ?? currentDb.deployedRelativePath),
+        backupDb: backupDbFile
+      })
     }
 
     const meta = {
@@ -790,10 +846,9 @@ async function deployLocked(projectId, { listProjectCommandStatuses }) {
       sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
       id: newSnapshotId(),
       deployedAt: new Date().toISOString(),
-      hasProductionDb: Boolean(productionDbSourcePath),
-      productionDbRelativePath: productionDbSourcePath
-        ? path.relative(directory, productionDbSourcePath)
-        : null,
+      hasProductionDb: productionDbAction !== 'none' && productionDbAction !== 'remove',
+      productionDbRelativePath: designatedRelativePath ??
+        (productionDbAction === 'preserve' ? currentDb.deployedRelativePath : null),
       // Settings que moldaram esta cópia: hasPendingChanges compara
       // com as atuais — trocar o banco designado ou os opt-ins depois
       // de aplicar conta como pendência.
@@ -804,7 +859,11 @@ async function deployLocked(projectId, { listProjectCommandStatuses }) {
         deployIncludeJson: settings.deployIncludeJson,
         deployIncludeSqlite: settings.deployIncludeSqlite
       },
-      extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath, origin: e.origin || 'manual' }))
+      extraFolders: extras.map((e) => ({ name: e.name, sourcePath: e.sourcePath, origin: e.origin || 'manual' })),
+      // O que aconteceu com o banco nesta aplicação (preserve/seed/
+      // replace) e o backup feito antes de substituir, se houve.
+      productionDbAction,
+      productionDbBackup
     }
 
     // Atomic-ish swap: current (+ extras da versão antiga) -> history
@@ -825,7 +884,7 @@ async function deployLocked(projectId, { listProjectCommandStatuses }) {
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
     ).run({ projectId, deployedAt: meta.deployedAt })
 
-    return getProjectDeploySettings(projectId)
+    return { ...getProjectDeploySettings(projectId), productionDbAction, productionDbBackup }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
     await fs.rm(tmpExtrasDir, { recursive: true, force: true }).catch(() => {})
@@ -940,10 +999,34 @@ export async function getDeployInfo(projectId) {
   const detected = await detectReferencedExtraFolders(projectId)
   const extraFolders = await resolveExtraFolders(projectId, detected)
   const excludedNames = new Set(listExcludedExtraFolders(projectId))
+  const directory = getProjectDirectory(projectId)
+  let currentDb
+  try {
+    currentDb = currentProductionDb(projectId)
+  } catch {
+    currentDb = { deployedRelativePath: null, productionDbPath: null, hasProductionCopy: false }
+  }
+  const designatedRelativePath = settings.productionDbSourcePath
+    ? path.relative(directory, settings.productionDbSourcePath)
+    : null
   return {
     ...settings,
     hasDeployment: hasDeployment(projectId),
     extraFolders,
-    excludedExtraFolders: detected.filter((e) => excludedNames.has(e.name))
+    excludedExtraFolders: detected.filter((e) => excludedNames.has(e.name)),
+    // Pra UI deixar explícito, sem jargão: qual arquivo é a semente,
+    // se já existe banco de produção gravando e se trocar o seletor
+    // vai pedir confirmação de substituição no próximo aplicar.
+    productionDb: {
+      designatedRelativePath,
+      deployedRelativePath: currentDb.deployedRelativePath,
+      hasProductionCopy: currentDb.hasProductionCopy,
+      designationChanged: Boolean(
+        designatedRelativePath &&
+        currentDb.hasProductionCopy &&
+        currentDb.deployedRelativePath &&
+        currentDb.deployedRelativePath !== designatedRelativePath
+      )
+    }
   }
 }

@@ -97,6 +97,7 @@ export function createDeploySection({ project, loadDataFileTree }) {
   const wrap = document.createElement('div')
   let disposed = false
   let busy = false
+  let lastInfo = null
 
   const card = document.createElement('div')
   card.className = 'card'
@@ -174,8 +175,11 @@ export function createDeploySection({ project, loadDataFileTree }) {
   dbLabelWrap.innerHTML = `
     <div class="settings-row__label">Banco de produção</div>
     <div class="settings-row__hint">
-      Banco que acompanha cada versão aplicada (cópia segura, separada do
-      arquivo que você edita). Volta junto ao voltar no tempo.
+      O arquivo escolhido aqui é só a semente: na primeira aplicação ele
+      é copiado pra cópia isolada e, a partir daí, quem vale é o banco
+      de produção, onde o servidor no ar grava. Aplicar alterações
+      atualiza o código e PRESERVA os dados de produção — nunca recopia
+      o arquivo da pasta original por cima.
     </div>
   `
   const dbSelect = document.createElement('select')
@@ -183,6 +187,18 @@ export function createDeploySection({ project, loadDataFileTree }) {
   dbSelect.disabled = true
   dbRow.append(dbLabelWrap, dbSelect)
   card.appendChild(dbRow)
+  // Estado explícito do banco + o único caminho de substituição:
+  // botão próprio, com confirmação mostrando o que se perde.
+  const dbStatusEl = document.createElement('div')
+  dbStatusEl.className = 'settings-row__hint deploy-db-status'
+  card.appendChild(dbStatusEl)
+  const replaceDbBtn = createButton({
+    label: 'Substituir banco de produção pelo da pasta original…',
+    variant: 'secondary'
+  })
+  replaceDbBtn.classList.add('deploy-db-replace')
+  replaceDbBtn.hidden = true
+  card.appendChild(replaceDbBtn)
 
   // Pastas extras: irmã referenciada no código (../siteweb) entra
   // SOZINHA como irmã da cópia — réplica perfeita não pede clique.
@@ -271,7 +287,9 @@ export function createDeploySection({ project, loadDataFileTree }) {
         ? (info.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
         : '✓ Tudo aplicado'
 
+      lastInfo = info
       renderExtras(info.extraFolders || [], info.excludedExtraFolders || [])
+      renderDbStatus(info)
       await refreshDbSelect(info.productionDbSourcePath)
       renderHistory(history)
     } catch (err) {
@@ -357,6 +375,65 @@ export function createDeploySection({ project, loadDataFileTree }) {
     }
   })
 
+  function renderDbStatus(info) {
+    const db = info.productionDb || {}
+    const designated = db.designatedRelativePath
+    const deployed = db.deployedRelativePath
+    replaceDbBtn.hidden = !(db.hasProductionCopy && (designated || deployed))
+    replaceDbBtn.disabled = busy
+    replaceDbBtn.querySelector('span:last-child').textContent = designated
+      ? 'Substituir banco de produção pelo da pasta original…'
+      : 'Apagar cópia de produção preservada…'
+    if (!designated && !db.hasProductionCopy) {
+      dbStatusEl.textContent = 'Nenhum banco de produção definido. Bancos SQLite ficam fora da cópia, salvo marcar "Trazer banco SQLite no deploy" acima.'
+    } else if (designated && !db.hasProductionCopy) {
+      dbStatusEl.textContent = `Banco de produção: ${designated}. Na próxima aplicação ele é copiado da pasta original pra cópia isolada (semente). Depois disso, aplicar preserva os dados gravados em produção.`
+    } else if (db.designationChanged) {
+      dbStatusEl.textContent = `⚠ O seletor mudou: produção grava em ${deployed}, mas o escolhido agora é ${designated}. Aplicar vai pedir confirmação antes de trocar o banco de produção — dado gravado em produção não é trocado sem você confirmar, e um backup é feito antes.`
+    } else if (!designated && db.hasProductionCopy) {
+      dbStatusEl.textContent = `Nenhum banco designado, mas existe uma cópia de produção preservada (${deployed}) e ela continua na cópia isolada a cada aplicar. Limpar o seletor não apaga dado de produção.`
+    } else {
+      dbStatusEl.textContent = `Banco de produção ativo: ${deployed || designated} (na cópia isolada). Aplicar alterações mantém esses dados; o arquivo da pasta original não volta por cima.`
+    }
+  }
+
+  // Única substituição possível: confirmação explícita mostrando o
+  // que se perde, backup feito pelo backend antes de trocar.
+  async function confirmReplaceDb() {
+    const db = lastInfo?.productionDb || {}
+    const designated = db.designatedRelativePath
+    const deployed = db.deployedRelativePath
+    const ok = await confirmAction({
+      title: designated ? 'Substituir o banco de produção?' : 'Apagar a cópia de produção?',
+      message: designated
+        ? `Isso troca o banco de produção (${deployed || designated}, com tudo que o servidor no ar gravou) pelo arquivo da pasta original (${designated}).\n\nO que foi gravado só em produção sai do banco vigente. Antes de trocar, um backup do banco de produção atual é guardado automaticamente.\n\nO servidor precisa estar parado.`
+        : `Isso apaga a cópia de produção preservada (${deployed}), com tudo que o servidor no ar gravou.\n\nAntes de apagar, um backup dela é guardado automaticamente.\n\nO servidor precisa estar parado.`,
+      confirmLabel: designated ? 'Substituir banco de produção' : 'Apagar cópia de produção',
+      danger: true
+    })
+    return ok
+  }
+
+  replaceDbBtn.addEventListener('click', async () => {
+    if (busy) return
+    if (!(await confirmReplaceDb())) return
+    setBusy(true, 'Aplicando…')
+    try {
+      const result = await window.api.deploy.run(project.id, { replaceProductionDb: true })
+      showToast({
+        title: result.productionDbAction === 'remove' ? 'Cópia de produção apagada' : 'Banco de produção substituído',
+        text: result.productionDbBackup
+          ? `Backup do banco anterior guardado: ${result.productionDbBackup}`
+          : 'Backup do banco anterior guardado automaticamente.'
+      })
+    } catch (err) {
+      showToast({ title: 'Não foi possível substituir', text: err?.message || 'Tente novamente.', variant: 'warn' })
+    } finally {
+      setBusy(false)
+      refresh()
+    }
+  })
+
   async function refreshDbSelect(selectedPath) {
     let paths = []
     try {
@@ -389,7 +466,12 @@ export function createDeploySection({ project, loadDataFileTree }) {
     dbSelect.disabled = true
     try {
       await window.api.deploy.setProductionDbSource(project.id, value)
-      showToast({ title: value ? 'Banco de produção definido' : 'Banco de produção removido', text: 'Vale a partir da próxima aplicação de alterações.' })
+      showToast({
+        title: value ? 'Banco de produção definido' : 'Banco de produção removido do seletor',
+        text: value
+          ? 'Se já existe dado gravado em produção, aplicar pede confirmação antes de trocar o banco — nada é substituído sem você confirmar.'
+          : 'A cópia de produção existente continua preservada; limpar o seletor não apaga dado.'
+      })
     } catch (err) {
       showToast({ title: 'Não foi possível definir o banco', text: err?.message || 'Tente novamente.', variant: 'warn' })
     } finally {
@@ -443,10 +525,24 @@ export function createDeploySection({ project, loadDataFileTree }) {
 
   applyBtn.addEventListener('click', async () => {
     if (busy) return
+    // Seletor trocou de arquivo com dado em produção: aplicar vira
+    // substituição de banco, então confirma mostrando a perda antes.
+    const needsDbConfirm = Boolean(lastInfo?.productionDb?.designationChanged)
+    if (needsDbConfirm && !(await confirmReplaceDb())) return
     setBusy(true, 'Aplicando…')
     try {
-      await window.api.deploy.run(project.id)
-      showToast({ title: 'Alterações aplicadas', text: 'A cópia congelada agora é a versão atual da pasta.' })
+      const result = await window.api.deploy.run(
+        project.id,
+        needsDbConfirm ? { replaceProductionDb: true } : undefined
+      )
+      showToast({
+        title: 'Alterações aplicadas',
+        text: result.productionDbAction === 'preserve'
+          ? 'Código atualizado e dados do banco de produção preservados.'
+          : result.productionDbAction === 'replace'
+            ? `Banco de produção substituído com backup guardado${result.productionDbBackup ? `: ${result.productionDbBackup}` : ''}.`
+            : 'A cópia congelada agora é a versão atual da pasta.'
+      })
     } catch (err) {
       showToast({ title: 'Não foi possível aplicar', text: err?.message || 'Tente novamente.', variant: 'warn' })
     } finally {

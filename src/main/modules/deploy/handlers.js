@@ -77,9 +77,20 @@ return deployService.getDeployInfo(projectId)
       return deployService.hasPendingChanges(projectId)
     },
 
-    'deploy:run': async (_event, projectId) => {
+    // options.replaceProductionDb só vem do botão de substituição com
+    // confirmação explícita na aba Produção. Sem ele, aplicar preserva
+    // o banco de produção — nunca recopia o da pasta original por cima.
+    'deploy:run': async (_event, projectId, options) => {
       assertPositiveInteger(projectId, 'projectId')
-      return deployService.deploy(projectId, { listProjectCommandStatuses })
+      if (options !== undefined && options !== null && typeof options !== 'object') {
+        throw new Error('options precisa ser um objeto')
+      }
+      if (options?.replaceProductionDb !== undefined) {
+        assertBoolean(options.replaceProductionDb, 'replaceProductionDb')
+      }
+      return deployService.deploy(projectId, { listProjectCommandStatuses }, {
+        replaceProductionDb: options?.replaceProductionDb === true
+      })
     },
 
     'deploy:listHistory': async (_event, projectId) => {
