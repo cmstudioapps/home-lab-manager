@@ -49,6 +49,7 @@ import {
   isValidSnapshotId
 } from './filter.js'
 import { decideProductionDbAction, placeProductionDb, backupProductionDb, planRollbackProductionDb, removeDbFiles } from './production-db.js'
+import { listIgnoredDataFiles, resolveAcceptedDataFiles, placeAcceptedDataFiles } from './ignored-data.js'
 
 export { COPY_FILTER_VERSION, buildCopyFilter, isInside } from './filter.js'
 
@@ -824,6 +825,32 @@ export function deploy(projectId, deps, options = {}) {
   return withProjectDeployLock(projectId, () => deployLocked(projectId, deps, options))
 }
 
+/**
+ * Raízes onde moram os arquivos de dados ignorados: o projeto e cada
+ * pasta extra, com onde eles estão em produção hoje (pra comparar e
+ * fazer backup antes de aceitar por cima).
+ */
+function ignoredDataRoots(projectId, directory, extras) {
+  return [
+    { prefix: '', sourceDir: directory, productionDir: currentSnapshotDir(projectId) },
+    ...extras.map((extra) => ({
+      prefix: `../${extra.name}`,
+      sourceDir: extra.sourcePath,
+      productionDir: extraFolderDir(projectId, extra.name)
+    }))
+  ]
+}
+
+/** Lista pública (sem caminho absoluto) pra tela de aplicar. */
+async function listIgnoredForUi(projectId, directory, settings, extras) {
+  const ignored = await listIgnoredDataFiles({
+    roots: ignoredDataRoots(projectId, directory, extras),
+    settings,
+    designatedDbPath: settings.productionDbSourcePath
+  })
+  return ignored.map(({ id, kind, size, productionState }) => ({ id, kind, size, productionState }))
+}
+
 async function deployLocked(projectId, { listProjectCommandStatuses }, options = {}) {
   // Substituir o banco de produção pelo arquivo da pasta original só
   // com confirmação explícita da pessoa (botão próprio na aba
@@ -923,6 +950,35 @@ async function deployLocked(projectId, { listProjectCommandStatuses }, options =
       })
     }
 
+    // Aceite seletivo de arquivos ignorados (Caio, 2027-01-01): só
+    // entra o que a pessoa selecionou na tela de aplicar — um a um
+    // ou todos. Sem seleção, ignorado continua ignorado como sempre.
+    // Os ids são resolvidos contra a lista real recalculada aqui;
+    // caminho nenhum vem da tela. Aceito entra na cópia nova por
+    // cima do de produção, com backup do de produção antes
+    // (data-backups/<quando>/). Caso que motivou: versao.json
+    // ignorado como JSON de dados quebrou produção sem o arquivo.
+    const ignored = await listIgnoredDataFiles({
+      roots: ignoredDataRoots(projectId, directory, extras),
+      settings,
+      designatedDbPath: productionDbSourcePath
+    })
+    const accepted = resolveAcceptedDataFiles(ignored, options?.acceptedDataFiles)
+    let acceptedDataBackup = null
+    if (accepted.length > 0) {
+      const stamp = newSnapshotId()
+      const tmpDirByPrefix = new Map([
+        ['', tmpDir],
+        ...extras.map((extra) => [`../${extra.name}`, path.join(tmpExtrasDir, extra.name)])
+      ])
+      const placed = await placeAcceptedDataFiles(accepted, {
+        tmpDirByPrefix,
+        backupDir: path.join(rootDir, 'data-backups', stamp),
+        backupDb: backupDbFile
+      })
+      if (placed.backups.length > 0) acceptedDataBackup = stamp
+    }
+
     const meta = {
       copyFilterVersion: COPY_FILTER_VERSION,
       sourceFingerprint: { digest: sourceFingerprint.digest, fileCount: sourceFingerprint.fileCount },
@@ -945,7 +1001,11 @@ async function deployLocked(projectId, { listProjectCommandStatuses }, options =
       // O que aconteceu com o banco nesta aplicação (preserve/seed/
       // replace) e o backup feito antes de substituir, se houve.
       productionDbAction,
-      productionDbBackup
+      productionDbBackup,
+      // Arquivos ignorados aceitos nesta aplicação e onde ficou o
+      // backup do que estava em produção (null sem backup).
+      acceptedDataFiles: accepted.map((e) => e.id),
+      acceptedDataBackup
     }
 
     // Atomic-ish swap: current (+ extras da versão antiga) -> history
@@ -966,7 +1026,13 @@ async function deployLocked(projectId, { listProjectCommandStatuses }, options =
          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = @projectId`
     ).run({ projectId, deployedAt: meta.deployedAt })
 
-    return { ...getProjectDeploySettings(projectId), productionDbAction, productionDbBackup }
+    return {
+      ...getProjectDeploySettings(projectId),
+      productionDbAction,
+      productionDbBackup,
+      acceptedDataFiles: accepted.map((e) => e.id),
+      acceptedDataBackup
+    }
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {})
     await fs.rm(tmpExtrasDir, { recursive: true, force: true }).catch(() => {})
@@ -1100,6 +1166,11 @@ export async function getDeployInfo(projectId) {
     snapshotDir: deployed ? currentSnapshotDir(projectId) : null,
     extraFolders,
     excludedExtraFolders: detected.filter((e) => excludedNames.has(e.name)),
+    // Arquivos de dados que o aplicar ignora (JSON/SQLite fora da
+    // cópia): a tela lista pra pessoa aceitar os que quiser — um a
+    // um ou todos — ao aplicar. Config JSON/.env já viajam e não
+    // aparecem aqui.
+    ignoredDataFiles: await listIgnoredForUi(projectId, directory, settings, extraFolders),
     // Pra UI deixar explícito, sem jargão: qual arquivo é a semente,
     // se já existe banco de produção gravando e se trocar o seletor
     // vai pedir confirmação de substituição no próximo aplicar.

@@ -88,8 +88,20 @@ return deployService.getDeployInfo(projectId)
       if (options?.replaceProductionDb !== undefined) {
         assertBoolean(options.replaceProductionDb, 'replaceProductionDb')
       }
+      // acceptedDataFiles: ids selecionados na tela (um a um ou
+      // "aceitar todos"). O service resolve contra a lista real de
+      // ignorados — caminho nenhum é aceito daqui.
+      if (
+        options?.acceptedDataFiles !== undefined &&
+        (!Array.isArray(options.acceptedDataFiles) ||
+          options.acceptedDataFiles.length > 1000 ||
+          options.acceptedDataFiles.some((id) => typeof id !== 'string' || id.length > 1024))
+      ) {
+        throw new Error('acceptedDataFiles precisa ser uma lista de nomes de arquivos')
+      }
       return deployService.deploy(projectId, { listProjectCommandStatuses }, {
-        replaceProductionDb: options?.replaceProductionDb === true
+        replaceProductionDb: options?.replaceProductionDb === true,
+        acceptedDataFiles: options?.acceptedDataFiles
       })
     },
 

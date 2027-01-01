@@ -10,7 +10,7 @@ import { createButton } from './button.js'
 import { confirmAction } from './confirm-dialog.js'
 import { showToast } from './toast.js'
 import { icon } from '../icons/icons.js'
-import { createRunOriginLine, fraseStatusProducao } from './run-origin.js'
+import { createRunOriginLine, fraseStatusProducao, createFolderBadge } from './run-origin.js'
 
 function formatDateTime(iso) {
   if (!iso) return 'data desconhecida'
@@ -167,6 +167,114 @@ export function createDeploySection({ project, loadDataFileTree }) {
   })
   card.append(includeJson.row, includeSqlite.row)
 
+  // Arquivos de dados ignorados: JSON/SQLite que ficam fora da cópia
+  // pra não afetar produção. Ao aplicar, a pessoa pode ACEITAR os
+  // que quiser — um a um ou todos de uma vez (Caio, 2027-01-01; o
+  // caso foi versao.json ignorado quebrando produção sem o arquivo).
+  // Padrão: nenhum selecionado, ignorado continua ignorado. Aceitar
+  // copia o da pasta original POR CIMA do de produção, com backup
+  // automático do arquivo de produção antes.
+  const ignoredHost = document.createElement('div')
+  ignoredHost.className = 'deploy-ignored'
+  card.appendChild(ignoredHost)
+  const selectedIgnored = new Set()
+  let lastIgnored = []
+  let lastCanApply = false
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace('.', ',')} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`
+  }
+
+  function refreshApplyButton() {
+    const canApply = lastCanApply || selectedIgnored.size > 0
+    applyBtn.disabled = busy || !canApply
+    applyBtn.classList.toggle('btn--primary', canApply)
+    applyBtn.classList.toggle('btn--secondary', !canApply)
+    applyBtn.querySelector('span:last-child').textContent = canApply
+      ? (lastInfo?.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
+      : '✓ Tudo aplicado'
+  }
+
+  function renderIgnored(files, snapshotDir) {
+    lastIgnored = files || []
+    for (const id of [...selectedIgnored]) {
+      if (!lastIgnored.some((f) => f.id === id)) selectedIgnored.delete(id)
+    }
+    ignoredHost.replaceChildren()
+    if (lastIgnored.length === 0) return
+
+    const head = document.createElement('div')
+    head.className = 'settings-row'
+    const headTexts = document.createElement('div')
+    const headLabel = document.createElement('div')
+    headLabel.className = 'settings-row__label'
+    headLabel.textContent = 'Arquivos de dados ignorados no aplicar'
+    const headHint = document.createElement('div')
+    headHint.className = 'settings-row__hint'
+    headHint.textContent =
+      'Estes JSON/SQLite de dados ficam fora da cópia isolada pra não afetar produção. ' +
+      'Se algum precisa ir (ex.: versao.json), marque pra aceitar ao aplicar: o arquivo da pasta original ' +
+      'entra por cima do de produção, com backup automático do arquivo de produção antes. ' +
+      'Não marcado continua ignorado. JSON de configuração e .env já viajam e não aparecem aqui.'
+    headTexts.append(headLabel, headHint)
+    head.append(headTexts, createFolderBadge({ tipo: 'isolada', caminho: snapshotDir }))
+    ignoredHost.appendChild(head)
+
+    const allRow = document.createElement('label')
+    allRow.className = 'deploy-check-row deploy-ignored__all'
+    const allInput = document.createElement('input')
+    allInput.type = 'checkbox'
+    allInput.checked = selectedIgnored.size === lastIgnored.length
+    allInput.indeterminate = selectedIgnored.size > 0 && selectedIgnored.size < lastIgnored.length
+    const allTexts = document.createElement('span')
+    const allLabel = document.createElement('span')
+    allLabel.className = 'settings-row__label'
+    allLabel.textContent = `Aceitar todos (${lastIgnored.length})`
+    const allHint = document.createElement('span')
+    allHint.className = 'settings-row__hint'
+    allHint.textContent = 'Marca todos de uma vez, do jeito que estão na pasta original.'
+    allTexts.append(allLabel, allHint)
+    allRow.append(allInput, allTexts)
+    allInput.addEventListener('change', () => {
+      selectedIgnored.clear()
+      if (allInput.checked) for (const f of lastIgnored) selectedIgnored.add(f.id)
+      renderIgnored(lastIgnored, snapshotDir)
+      refreshApplyButton()
+    })
+    ignoredHost.appendChild(allRow)
+
+    const stateText = {
+      novo: 'ainda não existe em produção — aceitar leva o da pasta original',
+      diferente: '⚠ diferente do de produção — aceitar sobrescreve o de produção (backup antes)',
+      igual: 'igual ao de produção'
+    }
+    for (const file of lastIgnored) {
+      const row = document.createElement('label')
+      row.className = 'deploy-check-row deploy-ignored__row'
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = selectedIgnored.has(file.id)
+      const texts = document.createElement('span')
+      const labelEl = document.createElement('span')
+      labelEl.className = 'settings-row__label'
+      labelEl.textContent = file.id
+      const hintEl = document.createElement('span')
+      hintEl.className = 'settings-row__hint'
+      hintEl.textContent = `${file.kind === 'json' ? 'JSON de dados' : 'Banco SQLite'} · ${formatSize(file.size)} · ${stateText[file.productionState] || file.productionState}`
+      texts.append(labelEl, hintEl)
+      row.append(input, texts)
+      input.addEventListener('change', () => {
+        if (input.checked) selectedIgnored.add(file.id)
+        else selectedIgnored.delete(file.id)
+        renderIgnored(lastIgnored, snapshotDir)
+        refreshApplyButton()
+      })
+      ignoredHost.appendChild(row)
+    }
+  }
+
   // Banco designado: viaja por snapshot seguro (WAL) junto do código,
   // independente do checkbox de SQLite acima.
   const dbRow = document.createElement('div')
@@ -279,15 +387,10 @@ export function createDeploySection({ project, loadDataFileTree }) {
       openBtn.disabled = busy || !info.hasDeployment
       // Botão só chama pra ação quando há o que aplicar: nunca aplicado
       // ou alteração pendente de verdade. Sem pendência ele vira estado.
-      const canApply = !info.hasDeployment || pending.pending
-      applyBtn.disabled = busy || !canApply
-      applyBtn.classList.toggle('btn--primary', canApply)
-      applyBtn.classList.toggle('btn--secondary', !canApply)
-      applyBtn.querySelector('span:last-child').textContent = canApply
-        ? (info.hasDeployment ? 'Aplicar alterações' : 'Aplicar primeira versão')
-        : '✓ Tudo aplicado'
-
+      lastCanApply = !info.hasDeployment || pending.pending
       lastInfo = info
+      renderIgnored(info.ignoredDataFiles || [], info.snapshotDir)
+      refreshApplyButton()
       renderExtras(info.extraFolders || [], info.excludedExtraFolders || [])
       renderDbStatus(info)
       await refreshDbSelect(info.productionDbSourcePath)
@@ -544,19 +647,40 @@ export function createDeploySection({ project, loadDataFileTree }) {
     // substituição de banco, então confirma mostrando a perda antes.
     const needsDbConfirm = Boolean(lastInfo?.productionDb?.designationChanged)
     if (needsDbConfirm && !(await confirmReplaceDb())) return
+    // Aceitar arquivo ignorado sobrescreve o de produção: confirma
+    // nomeando os que vão por cima (backup automático antes).
+    const accepted = lastIgnored.filter((f) => selectedIgnored.has(f.id))
+    const overwriting = accepted.filter((f) => f.productionState === 'diferente')
+    if (overwriting.length > 0) {
+      const ok = await confirmAction({
+        title: 'Aceitar arquivos por cima dos de produção?',
+        message:
+          `Estes arquivos da pasta original vão sobrescrever os que estão em produção:\n\n` +
+          `${overwriting.map((f) => `• ${f.id}`).join('\n')}\n\n` +
+          'Antes de sobrescrever, um backup de cada arquivo de produção é guardado automaticamente. ' +
+          'Os não marcados continuam ignorados.\n\nO servidor precisa estar parado.',
+        confirmLabel: 'Aplicar e aceitar',
+        danger: true
+      })
+      if (!ok) return
+    }
     setBusy(true, 'Aplicando…')
     try {
-      const result = await window.api.deploy.run(
-        project.id,
-        needsDbConfirm ? { replaceProductionDb: true } : undefined
-      )
+      const result = await window.api.deploy.run(project.id, {
+        ...(needsDbConfirm ? { replaceProductionDb: true } : {}),
+        ...(accepted.length > 0 ? { acceptedDataFiles: accepted.map((f) => f.id) } : {})
+      })
+      selectedIgnored.clear()
       showToast({
         title: 'Alterações aplicadas',
-        text: result.productionDbAction === 'preserve'
-          ? 'Código atualizado e dados do banco de produção preservados.'
-          : result.productionDbAction === 'replace'
-            ? `Banco de produção substituído com backup guardado${result.productionDbBackup ? `: ${result.productionDbBackup}` : ''}.`
-            : 'A cópia congelada agora é a versão atual da pasta.'
+        text: result.acceptedDataFiles?.length
+          ? `Aceitos na cópia isolada: ${result.acceptedDataFiles.join(', ')}.` +
+            (result.acceptedDataBackup ? ' Backup do que estava em produção guardado automaticamente.' : '')
+          : result.productionDbAction === 'preserve'
+            ? 'Código atualizado e dados do banco de produção preservados.'
+            : result.productionDbAction === 'replace'
+              ? `Banco de produção substituído com backup guardado${result.productionDbBackup ? `: ${result.productionDbBackup}` : ''}.`
+              : 'A cópia congelada agora é a versão atual da pasta.'
       })
     } catch (err) {
       showToast({ title: 'Não foi possível aplicar', text: err?.message || 'Tente novamente.', variant: 'warn' })

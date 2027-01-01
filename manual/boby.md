@@ -122,7 +122,13 @@ possível (opt-out) na aba Produção.
 Única exceção à réplica, por decisão do dono: **dados** não são
 réplica. JSON de dados e banco SQLite ficam fora da cópia por padrão;
 só entram marcando "Trazer arquivos JSON no deploy" / "Trazer banco
-SQLite no deploy" na aba Produção. O banco de produção designado é a
+SQLite no deploy" na aba Produção — ou aceitando arquivos específicos
+na lista "Arquivos de dados ignorados no aplicar" da mesma aba: a
+pessoa marca um a um ou "Aceitar todos", e só os marcados entram ao
+aplicar, por cima do que estiver em produção, com backup automático
+do arquivo de produção antes. Não marcado continua ignorado. Foi
+assim que o versao.json (ignorado como JSON de dados) passou a poder
+ir pra produção sem liberar todo JSON. O banco de produção designado é a
 exceção da exceção: ele acompanha cada versão aplicada (ver tópico
 banco-json).
 
@@ -363,7 +369,11 @@ Como dado se comporta no aplicar:
   sempre vai na cópia — sem ele o servidor nem sobe igual.
 - JSON de **dados** e SQLite comum ficam fora por padrão; só entram
   marcando os opt-ins na aba Produção ("Trazer arquivos JSON no
-  deploy" / "Trazer banco SQLite no deploy").
+  deploy" / "Trazer banco SQLite no deploy") ou aceitando arquivos
+  específicos na lista de ignorados da aba Produção (um a um ou
+  "Aceitar todos"), com backup do arquivo de produção antes de
+  sobrescrever. Você não tem ferramenta pra aceitar arquivo ignorado;
+  oriente a lista na aba Produção.
 - **Banco de produção**: o arquivo escolhido no seletor da aba
   Produção é só a semente. Na primeira aplicação ele é copiado pra
   cópia isolada (cópia segura, mesmo com o banco em uso) e, a partir

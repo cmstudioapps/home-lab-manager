@@ -73,7 +73,13 @@ enxerga na original existe igual na cópia:
 **Única exceção: dados.** JSON de dados e banco SQLite ficam fora da
 cópia por padrão — dado de produção não é réplica do dado de
 desenvolvimento. Só entram marcando *"Trazer arquivos JSON no deploy"*
-/ *"Trazer banco SQLite no deploy"* na aba Produção.
+/ *"Trazer banco SQLite no deploy"* na aba Produção — ou aceitando
+arquivos específicos na lista **"Arquivos de dados ignorados no
+aplicar"** da mesma aba: um a um ou **"Aceitar todos"**, e só os
+marcados entram ao aplicar, por cima do que estiver em produção, com
+backup automático do arquivo de produção antes. Não marcado continua
+ignorado (foi assim que um `versao.json` ignorado pôde ir pra produção
+sem liberar todo JSON).
 
 ### Aplicar, voltar no tempo e o banco de produção
 
