@@ -30,8 +30,17 @@ function desktopFilePath() {
  * project rather than a bare Electron shell.
  */
 function launchExec() {
-  if (app.isPackaged) return process.execPath
-  return `${process.execPath} ${app.getAppPath()}`
+  if (app.isPackaged) return quoteExecArg(process.execPath)
+  return `${quoteExecArg(process.execPath)} ${quoteExecArg(app.getAppPath())}`
+}
+
+/**
+ * Aplica aspas e escapes do campo Exec (Desktop Entry Specification).
+ * Necessário porque o .deb instala em "/opt/Home Lab Manager/".
+ */
+function quoteExecArg(arg) {
+  const quoted = `"${arg.replace(/["`$\\]/g, '\\$&')}"`
+  return quoted.replace(/\\/g, '\\\\').replace(/%/g, '%%')
 }
 
 function desktopFileContents() {
@@ -51,6 +60,8 @@ export function getOpenAtLogin() {
   if (process.platform === 'linux') {
     try {
       const contents = fs.readFileSync(desktopFilePath(), 'utf-8')
+      // Exec diferente do atual (ex.: formato antigo, sem aspas) conta como desativado.
+      if (!contents.split('\n').includes(`Exec=${launchExec()}`)) return false
       // Treat an explicit `X-GNOME-Autostart-enabled=false` as disabled.
       return !/X-GNOME-Autostart-enabled\s*=\s*false/i.test(contents)
     } catch {
