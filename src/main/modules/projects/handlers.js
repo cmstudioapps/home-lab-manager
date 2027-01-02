@@ -18,6 +18,9 @@ import {
 import * as projectsService from './service.js'
 import * as commandsService from './commands-service.js'
 import { readPackageScripts } from './scripts.js'
+import * as processManager from '../processes/manager.js'
+import * as actionsService from '../actions/service.js'
+import * as actionsRunner from '../actions/runner.js'
 
 /**
  * Validates the shared "create/update" project payload shape. Returns a
@@ -106,6 +109,16 @@ function normalizeManualCommandInput(input, { requireLabel = false, requireComma
   return out
 }
 
+/**
+ * Lança erro se houver processo em execução. Excluir o cadastro nesse
+ * estado deixaria o processo ativo sem controle pela interface.
+ * @param {{ status: string }[]} statuses
+ * @param {string} message
+ */
+export function assertNoneRunning(statuses, message) {
+  if (statuses.some((s) => s.status === 'running' || s.status === 'starting')) throw new Error(message)
+}
+
 export function buildProjectsHandlers() {
   return {
     'projects:list': () => projectsService.listProjects(),
@@ -123,6 +136,13 @@ export function buildProjectsHandlers() {
 
     'projects:delete': async (_event, id) => {
       assertPositiveInteger(id, 'id')
+      assertNoneRunning(
+        [
+          ...commandsService.listCommands(id).map((c) => processManager.status(c.id)),
+          ...actionsService.listActions({ projectId: id }).map((a) => actionsRunner.status(a.id))
+        ],
+        'Este projeto ainda tem servidor ou ação rodando. Pare antes de remover o projeto.'
+      )
       return projectsService.deleteProject(id)
     },
 
@@ -239,6 +259,7 @@ export function buildProjectsHandlers() {
 
     'commands:delete': async (_event, id) => {
       assertPositiveInteger(id, 'id')
+      assertNoneRunning([processManager.status(id)], 'Este comando está rodando. Pare antes de excluir.')
       return commandsService.deleteCommand(id)
     },
 
