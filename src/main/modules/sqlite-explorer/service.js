@@ -259,6 +259,18 @@ export function getSchema(dbId, table) {
 // ---------------------------------------------------------------------
 
 /**
+ * Indica se a linha precisa do rowid como identificador (tabela sem
+ * chave primária). `SELECT *` não inclui o rowid.
+ * @param {import('better-sqlite3').Database} db
+ * @param {string} table
+ */
+function needsRowid(db, table) {
+  const { type } = db.prepare('SELECT type FROM sqlite_master WHERE name = ?').get(table)
+  if (type !== 'table') return false
+  return !db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all().some((c) => c.pk || c.name.toLowerCase() === 'rowid')
+}
+
+/**
  * Paginated row fetch with total count.
  * @param {string} dbId
  * @param {string} table
@@ -273,8 +285,12 @@ export function getRows(dbId, table, { limit = 100, offset = 0 } = {}) {
   const safeOffset = Math.max(0, Number(offset) || 0)
 
   const total = db.prepare(`SELECT COUNT(*) AS n FROM ${q}`).get().n
-  const rows = db.prepare(`SELECT * FROM ${q} LIMIT ? OFFSET ?`).all(safeLimit, safeOffset)
-  const columns = rows.length > 0 ? Object.keys(rows[0]) : realColumnNames(db, table)
+  const withRowid = needsRowid(db, table)
+  const rows = db.prepare(`SELECT ${withRowid ? 'rowid, *' : '*'} FROM ${q} LIMIT ? OFFSET ?`).all(safeLimit, safeOffset)
+  // O rowid identifica a linha, mas não é exibido como coluna.
+  const columns = rows.length > 0
+    ? Object.keys(rows[0]).filter((c) => !withRowid || c !== 'rowid')
+    : realColumnNames(db, table)
 
   return { table, columns, rows, total, limit: safeLimit, offset: safeOffset }
 }
@@ -303,15 +319,16 @@ export function searchRows(dbId, table, term, { limit = 100, offset = 0 } = {}) 
 
   const safeLimit = Math.max(1, Math.min(1000, Number(limit) || 100))
   const safeOffset = Math.max(0, Number(offset) || 0)
-  const whereClause = textColumns.map((c) => `${quoteIdent(c)} LIKE ?`).join(' OR ')
-  const likeTerm = `%${String(term).replace(/[%_]/g, (m) => `\\${m}`)}%`
+  // ESCAPE se aplica só ao próprio LIKE, por isso vai em cada coluna.
+  const whereClause = textColumns.map((c) => `${quoteIdent(c)} LIKE ? ESCAPE '\\'`).join(' OR ')
+  const likeTerm = `%${String(term).replace(/[%_\\]/g, (m) => `\\${m}`)}%`
   const params = textColumns.map(() => likeTerm)
 
   const total = db
-    .prepare(`SELECT COUNT(*) AS n FROM ${q} WHERE ${whereClause} ESCAPE '\\'`)
+    .prepare(`SELECT COUNT(*) AS n FROM ${q} WHERE ${whereClause}`)
     .get(...params).n
   const rows = db
-    .prepare(`SELECT * FROM ${q} WHERE ${whereClause} ESCAPE '\\' LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${needsRowid(db, table) ? 'rowid, *' : '*'} FROM ${q} WHERE ${whereClause} LIMIT ? OFFSET ?`)
     .all(...params, safeLimit, safeOffset)
 
   return {
